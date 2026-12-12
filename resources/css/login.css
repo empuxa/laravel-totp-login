@@ -1,3 +1,7 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss" source(none);
+@source "../views";
+@source "../js";
+
+@theme {
+    --color-green-500: #22c55e;
+}
