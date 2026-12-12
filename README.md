@@ -21,7 +21,7 @@ For instance, users who signed up with only a phone number can still enjoy the b
 - Support for users without passwords or email addresses
 - Built-in security protections:
   - Rate limiting with progressive event tracking
-  - Timing attack prevention in code validation
+  - Hash verification before code or superpin acceptance
   - Race condition prevention with database locking
   - Session fixation protection
 
@@ -150,12 +150,16 @@ the superpin or the actual code sent to the user for login.
 TOTP_LOGIN_SUPERPIN=123456
 ```
 
-**Important**: Superpins are automatically disabled in production environments and only work in 
-environments specified in your config (default: `local`, `testing`). 
-You can also specify individual user identifiers that can bypass environment restrictions for staging/demo 
-purposes.
+**Production warning** — In the v7 line, configured bypassing identifiers can still enable
+the superpin in production. Leave the pin unset and the identifier list empty on production systems.
 
-See `config/totp-login.php` for more superpin configuration options.
+### Security update for 7.1.1
+
+No schema changes are required. Successful verification now consumes the code inside the
+model transaction. Custom controllers should remove any later reset. The configured number
+of incorrect codes is allowed before blocking the next attempt. Use a shared rate limiter.
+Applications that roll back an outer request transaction should put the limiter on a separate
+connection or Redis. A replacement is stored before the synchronous notification is sent.
 
 ### Customizing the Views
 

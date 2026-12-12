@@ -2,6 +2,13 @@
 
 All notable changes to `laravel-totp-login` will be documented in this file.
 
+## 7.1.1 (unreleased)
+
+- Persist failed verification attempts when the limiter shares the user database connection.
+- Consume each accepted code under the user row lock and log in the verified model.
+- Commit replacement codes before delivery and expire undelivered codes without overwriting newer ones.
+- Test concurrent verification on MySQL and PostgreSQL. Remove the bundled Composer executable.
+
 ## v7.1.0 - 2026-02-28
 
 ### What's Changed

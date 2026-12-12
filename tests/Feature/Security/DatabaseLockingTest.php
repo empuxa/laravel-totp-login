@@ -1,7 +1,10 @@
 <?php
 
+use Empuxa\TotpLogin\Requests\CodeRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Validation\ValidationException;
 
 describe('Database Row Locking', function () {
     it('successfully authenticates with database locking in place', function () {
@@ -26,7 +29,7 @@ describe('Database Row Locking', function () {
             ->and(Auth::id())->toBe($user->id);
     });
 
-    it('prevents race condition with concurrent validation attempts', function () {
+    it('rejects sequential reuse after a completed login', function () {
         $code = '123456';
         $user = createUser([
             config('totp-login.columns.code')             => Hash::make($code),
@@ -50,7 +53,7 @@ describe('Database Row Locking', function () {
         // Logout to simulate second attempt
         Auth::logout();
 
-        // Second concurrent request with same code should fail
+        // Second sequential request with same code should fail
         // because the code has been reset/invalidated by ResetLoginCode job
         $response2 = $this
             ->withSession([
@@ -142,7 +145,7 @@ describe('Database Row Locking', function () {
         expect(Auth::user()->email)->toBe('user1@example.com');
     });
 
-    it('handles database transaction rollback on validation failure', function () {
+    it('preserves the stored code on validation failure', function () {
         $user = createUser([
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
@@ -156,7 +159,6 @@ describe('Database Row Locking', function () {
                 'code' => [9, 9, 9, 9, 9, 9],
             ]);
 
-        // Validation fails, transaction should roll back
         $response->assertStatus(302);
         $response->assertSessionHasErrors('code');
 
@@ -166,10 +168,11 @@ describe('Database Row Locking', function () {
         // User record should remain unchanged (no data corruption)
         $freshUser = config('totp-login.model')::find($user->id);
 
-        expect($freshUser)->not->toBeNull();
+        expect($freshUser->login_totp_code)->toBe($user->login_totp_code)
+            ->and($freshUser->login_totp_code_valid_until)->toBe((string) $user->login_totp_code_valid_until);
     });
 
-    it('maintains data integrity during concurrent requests', function () {
+    it('keeps the code invalid after a completed login', function () {
         $code = '123456';
         $user = createUser([
             config('totp-login.columns.code')             => Hash::make($code),
@@ -193,8 +196,7 @@ describe('Database Row Locking', function () {
         // Logout for second attempt
         Auth::logout();
 
-        // Try to use same code again - should fail because atomic locking
-        // ensures only one successful authentication per code
+        // Try to use the code again after the first request has completed.
         $response2 = $this
             ->withSession([
                 config('totp-login.columns.identifier') => $user->email,
@@ -207,8 +209,25 @@ describe('Database Row Locking', function () {
         $response2->assertStatus(302);
         $response2->assertSessionHasErrors('code');
 
-        // This proves database locking prevented race condition
-        // where two requests could both validate the same code
+        // This covers sequential reuse only, not concurrent database access.
         expect(Auth::check())->toBeFalse();
     });
+});
+
+it('consumes the code before authentication returns to the controller', function () {
+    $user = createUser();
+    session(['email' => $user->email]);
+    $request = CodeRequest::create('/login/code', 'POST', [
+        'code' => str_split('123456'),
+    ]);
+
+    $request->authenticate();
+
+    expect(now()->greaterThan($user->fresh()->login_totp_code_valid_until))->toBeTrue();
+    expect(auth()->check())->toBeFalse();
+    $second = CodeRequest::create('/login/code', 'POST', [
+        'code' => str_split('123456'),
+    ]);
+    Notification::fake();
+    expect(fn () => $second->authenticate())->toThrow(ValidationException::class);
 });
