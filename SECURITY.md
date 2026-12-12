@@ -1,22 +1,19 @@
-# Security Policy
+# Security policy
 
-## Credits
-We appreciate the security research community and will acknowledge reporters who
-responsibly disclose vulnerabilities (unless they prefer to remain anonymous).
+## Reporting a vulnerability
 
-## Reporting a Vulnerability
-Please get in touch with me directly: https://marcoraddatz.com/contact
-I'll have a look at the issue asap.
+Please [contact the maintainer privately](https://marcoraddatz.com/contact). Include the package, PHP and Laravel versions, the cache driver and the expected behavior. Omit real login codes and personal data. We acknowledge reporters who wish to be credited.
 
+## Supported environments
 
-## Framework release blocker (2026-09-11)
+The 8.x line targets Laravel 12.77+ with PHP 8.2–8.5 and Laravel 13.46+ with PHP 8.3–8.6. Follow the [Laravel support policy](https://laravel.com/docs/13.x/releases) and install security updates promptly. Audit each consuming application's lockfile with `composer audit --locked`. The library's development lockfile is not distributed.
 
-Laravel 9–11 remain present in Composer constraints to avoid silently removing compatibility. They must not be advertised as security-supported by this release: the current [email-validation advisory](https://github.com/laravel/framework/security/advisories/GHSA-5vg9-5847-vvmq) and [signed-URL advisory](https://github.com/advisories/GHSA-crmm-hgp2-wgrp) identify affected legacy versions without a patched release in those major lines. A release claiming secure support for those lines is blocked until that support policy is explicitly resolved.
+Version 7.1.1 backports atomic code consumption and persistence of failed attempts with a database cache. Legacy 7.x installations should leave the superpin unset and remove all bypassing identifiers. Laravel 9–11 are outside the 8.x support matrix.
 
-Patched minimums for current framework lines are Laravel 12.61.1 and 13.12.0. Known vulnerable transitive runtime versions are excluded by Composer conflicts. Audit results describe the resolved dependency set, not every version allowed by legacy compatibility constraints. Run `composer audit --locked` in each consuming application.
+## Deployment
 
-## Deliberately unchanged or unverified
-
-- `superpin.bypassing_identifiers` can enable a configured superpin in production. This exception remains unchanged and must be reviewed by consuming applications.
-- Real parallel MySQL/PostgreSQL verification is deferred. SQLite regression tests do not establish concurrent locking guarantees for those engines.
-- Neutral responses are not constant-time: synchronous notification delivery and custom integrations can still reveal timing differences.
+- Use a shared cache with atomic locks, a shared limiter store and correctly configured trusted proxies.
+- Keep login outside enclosing transactions that may roll back. If another transaction controls the user connection, isolate the limiter on Redis or another connection.
+- Set notification transport timeouts below the 120-second send lock. The package can detect synchronous exceptions only. Handle queued delivery failures in the application.
+- Use a unique identifier within the login scope. Keep OTP hashes and expiry fields out of serialized user data and never log raw authentication requests.
+- In 8.x, superpins are disabled outside `local` and `testing`. Neutral responses do not guarantee constant response times. Synchronous delivery and custom listeners can still reveal timing differences.

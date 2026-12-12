@@ -2,19 +2,20 @@
 
 All notable changes to `laravel-totp-login` will be documented in this file.
 
-## Unreleased
+## 8.0.0 (unreleased)
 
-- Bind code-attempt limits to the resolved account, independent of identifier spelling.
-- Expire undelivered codes on synchronous notification failure so automatic retries work, while preserving newer codes.
+### Breaking changes
 
-- Consume successful codes within the validation transaction and persist replacement codes before sending them.
-- Limit successful requests and resends per account/IP; return neutral account and code responses.
-- Reuse resolved users, derive default validation from code length and allow the exact configured number of attempts.
-- Bundle local Alpine/Tailwind assets with browser coverage. Republish assets and merge customized views on upgrade.
-- Correct hash-path tests, support configured hash algorithms for missing codes, and document deferred database concurrency verification.
-- Update safe dependency minimums and add CI audits. Laravel 9–11 security support remains a documented release blocker; superpin exceptions remain unchanged.
+- Support Laravel 12.77+ with PHP 8.2–8.5 and Laravel 13.46+ with PHP 8.3–8.6. Drop Laravel 9–11.
+- Remove superpin identifier exceptions. Only local and testing environments can enable a superpin.
+- Use neutral login responses even on synchronous delivery errors. Redirect missing sessions to the identifier form.
+- Count successful requests, share resend limits and cooldowns, and apply a separate verification limit per IP.
+- Replace CDN dependencies with local Alpine and Tailwind assets. Publish the new assets and merge custom templates and translations. See [the upgrade instructions](README.md#upgrading-from-7x).
 
-See the README's upgrade notes for changed responses, translations, cache keys and configuration defaults.
+### Security and verification
+
+- Include the 7.1.1 security fixes. Bind verification limits to the resolved account and derive default validation from the configured code length.
+- Add PHP 8.6, PHPStan, dependency audits, real concurrent database checks, browser coverage and an upgrade test from v7.1.0.
 
 ## 7.1.1 (unreleased)
 

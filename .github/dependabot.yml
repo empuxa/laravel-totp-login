@@ -12,7 +12,7 @@ updates:
       - "dependencies"
 
   - package-ecosystem: "composer"
-    directory: "/"
+    directories: ["/", "/tools/pint"]
     schedule:
       interval: "weekly"
     labels:

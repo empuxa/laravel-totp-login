@@ -28,9 +28,14 @@ For instance, users who signed up with only a phone number can still enjoy the b
 
 ## Requirements
 
-Use PHP 8.2+ and a notifiable, authenticatable Eloquent user model. Laravel 12 requires at least 12.61.1; Laravel 13 requires at least 13.12.0 and its own PHP minimum. The legacy Laravel 9–11 constraints remain for compatibility, but known unpatched framework advisories are a **release blocker for those versions**; see [Security Policy](SECURITY.md).
+Use a notifiable, authenticatable Eloquent user model and a supported combination of Laravel and PHP.
 
-The standard views include their own local Alpine bundle and compiled Tailwind CSS. Publish the assets during installation; no Node build or separate Alpine installation is required in the consuming application. If you integrate the form into an existing Alpine/Livewire layout, use that layout's Alpine instance and register the `code` component before it starts, rather than loading a second Alpine runtime.
+| Laravel | PHP |
+| --- | --- |
+| 12.77.0 or newer 12.x | 8.2–8.5 |
+| 13.46.0 or newer 13.x | 8.3–8.6 |
+
+The standard views include a local Alpine bundle and compiled Tailwind CSS. Publish the assets during installation. Applications do not need a Node build or separate Alpine installation. If you integrate the form into an existing Alpine/Livewire layout, use that layout's Alpine instance and register the `code` component before it starts, rather than loading a second Alpine runtime.
 
 ## Installation
 
@@ -73,22 +78,28 @@ See the published [config file](/config/totp-login.php) for detailed explanation
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
-| `identifier.max_attempts` | 5 | Requests per account per 60-second window, including successful and unknown-account requests |
+| `identifier.max_attempts` | 5 | Requests per normalized identifier per 60-second window, including successful and unknown-account requests |
 | `identifier.max_attempts_per_ip` | 20 | Requests per IP across accounts per 60-second window |
 | `identifier.resend_cooldown` | 30 | Minimum seconds between messages to one account |
 | `code.max_attempts` | 5 | Failed code checks before the next attempt is blocked |
+| `code.max_attempts_per_ip` | 30 | Well-formed code submissions per IP per minute across accounts, including successful submissions |
 | `code.length` | 6 | Number of digits generated and accepted by default |
 | `code.expires_in` | 600 | Code lifetime in seconds |
 | `code.validation` | `null` | Derive `required|array|size:<length>` at request time; explicit rules override this |
 
-Manual requests and automatic replacement of expired codes share account/IP limits and the send cooldown. A blocked resend does not change the stored code. Setting `identifier.enable_throttling` to `false` disables request limits and the send cooldown; `code.enable_throttling` controls code-attempt blocking separately.
+Manual requests and automatic replacement of expired codes share account/IP limits and the send cooldown. A blocked resend does not change the stored code. Setting `identifier.enable_throttling` to `false` disables request limits and the send cooldown. `code.enable_throttling` controls code-attempt blocking separately.
 
-Use a shared cache supporting atomic locks across application instances, and a shared rate-limiter store. Configure trusted proxies correctly so client IPs cannot be spoofed. The send lock expires after 120 seconds; set notification transport timeouts below that lease. Avoid changing the cache prefix between instances.
+Use a shared cache supporting atomic locks across application instances, and a shared rate-limiter store. Configure trusted proxies correctly so client IPs cannot be spoofed. The send lock expires after 120 seconds. Set notification transport timeouts below that lease. Avoid changing the cache prefix between instances.
 
-### Upgrading published configuration and views
+Rejected attempts are committed before returning a validation error, including when the cache uses the user database connection. If your application wraps requests in another transaction that can roll back, use Redis or a dedicated connection for `cache.limiter`. Keep authentication outside transactions that might roll back after a session is established.
 
+### Upgrading from 7.x
+
+- Update Laravel and PHP to a supported combination before upgrading the package. Remove `superpin.bypassing_identifiers` and any calls to `CodeRequest::bypassesRestrictions()`. Only `local` and `testing` can enable a superpin.
+- Add `code.max_attempts_per_ip` to published configuration if you need to change the default of 30. Code-limit events can carry a null user when the IP check stops a request before a lookup.
+- Missing sessions redirect to the identifier form. Update published translations for `session_expired`, `handle_identifier_request.success` and `handle_code_request.error.invalid`.
 - Change the old `code.validation = 'required|array|size:6'` to `null` if validation should follow `code.length`. Existing explicit rules remain authoritative.
-- Merge the new IP-limit and cooldown settings into published configuration. Successful requests now count; five configured failed code attempts now means exactly five.
+- Merge the new IP-limit and cooldown settings into published configuration. Successful requests count towards request limits. Five configured failed code attempts means exactly five.
 - Republish assets with `php artisan vendor:publish --tag=totp-login-assets --force` after package upgrades. Merge the new local asset references and Alpine component markup into customized published views; do not overwrite those views blindly.
 - Identifier submissions return the same confirmation and code-form redirect for known, unknown and limited accounts. Invalid/expired/limited codes share the `handle_code_request.error.invalid` translation. Internal events still distinguish failures. Avoid account-existence validation rules such as `exists:users,email` if you need neutral responses; custom rules and listeners can reintroduce that signal.
 - Rate-limit cache keys now have a package namespace. Code-attempt limits use the resolved account’s database/table/primary-key identity; only unknown accounts use a hashed session identifier. Request limits use hashed identifiers. Old counters are not migrated and expire naturally.
@@ -172,9 +183,9 @@ A configured superpin can replace the individual code for testing:
 TOTP_LOGIN_SUPERPIN=123456
 ```
 
-By default it is disabled. When enabled, it works in the configured environments (`local`, `testing` by default). The environment list never permits `production`, **but `superpin.bypassing_identifiers` bypasses that restriction, including in production**. This behavior is unchanged.
+Leave `TOTP_LOGIN_SUPERPIN` unset in production. Only the exact environments `local` and `testing` can accept a superpin. Removing either from `superpin.environments` restricts it further. Legacy identifier exceptions are ignored.
 
-A matching user, non-expired code state and applicable attempt limits are still required. Hash verification runs before accepting the superpin. Normal notification generation follows the same request limits and cooldown.
+A matching user, a stored hash and an unexpired code are required. Hash verification runs before accepting the superpin. The normal request limits and cooldown apply.
 
 ### Customizing the Views
 
@@ -374,7 +385,7 @@ will automatically use these custom event classes without any changes to your su
 
 The configured model's connection wraps code lookup, validation and consumption in one transaction. A successful code is expired before the transaction releases its row lock. The controller reuses the validated user. Session regeneration rotates the session ID and CSRF token; it does not erase unrelated session data.
 
-Code creation and reset are synchronous jobs, not queued jobs. Creation invoked inside an existing transaction is deferred until that transaction commits. Code storage commits before notification delivery; a failed synchronous delivery expires only its own code and releases the send reservation, so automatic or manual retry can try again. A newer code written in the meantime is preserved. Custom notifications may introduce their own queue semantics.
+Code creation and reset run synchronously. Creation invoked inside an existing transaction is deferred until that transaction commits. Code storage commits before notification delivery. A failed synchronous delivery expires only its own code and releases the send reservation, so automatic or manual retry can try again. A newer code written in the meantime is preserved. The built-in HTTP endpoints report synchronous notification errors internally and preserve the neutral response. Direct job calls still throw by default. Custom notifications may introduce their own queue semantics.
 
 Neutral responses remove the direct account-existence signal, but are not a constant-time guarantee. Synchronous notification delivery, generating a dummy hash for missing codes, expiry handling and custom listeners can have different durations. Use the internal events for monitoring without exposing those distinctions to clients.
 
@@ -382,6 +393,7 @@ Neutral responses remove the direct account-existence signal, but are not a cons
 
 ```bash
 composer test
+composer analyse
 composer audit --locked
 npm ci
 npm run build
@@ -392,11 +404,22 @@ npm audit
 
 Commit changes to the asset sources, `package-lock.json` and rebuilt `resources/dist` together. Bundled third-party licenses are in that directory; review them when upgrading Alpine or its Vue dependencies. CI rebuilds assets and rejects uncommitted output differences.
 
-PHP tests use SQLite, including regressions for code consumption, persisted replacement codes, limits and session behavior. The hash-path tests check real cryptographic verification, not a timing threshold. Browser tests load rendered Blade fixtures with local assets and check the forms at desktop/mobile sizes. They do not deliver real email.
+CI runs the supported combinations on Linux and Windows with current and lowest resolvable dependencies. PHP 8.6 uses Pest 5 and Testbench 11. Use `composer pint` with PHP 8.3+ to format code. Pint has an isolated Composer project so it does not restrict the runtime test matrix.
 
-**Real concurrent MySQL/PostgreSQL tests are deferred.** Sequential SQLite tests do not demonstrate production-database locking under concurrent requests. No MySQL/PostgreSQL services or test jobs are included.
+The PHP suite uses SQLite with array and database limiter tests. Playwright checks rendered Blade forms with local assets. The concurrency workflow runs two independent verification processes against the same locked row and expects exactly one acceptance. To reproduce it, start disposable MySQL 8.4 and PostgreSQL 17 databases on localhost using the credentials from [the workflow](.github/workflows/concurrency.yml). Set `OTP_DB_PORT` when using a nonstandard port.
 
-CI tests both preferred-current and lowest securely resolvable dependencies. The library's Composer lockfile remains untracked; consuming applications must update and audit their own lockfiles. Do not disable Composer security blocking to force an unsupported legacy framework installation.
+```bash
+php tests/integration/concurrent.php mysql
+php tests/integration/concurrent.php pgsql
+```
+
+To check a 7.1.0 upgrade, run from a source checkout with the v7.1.0 tag available.
+
+```bash
+mkdir -p build/legacy
+git archive v7.1.0 config database resources | tar -xf - -C build/legacy
+vendor/bin/pest --no-coverage tests/integration/UpgradeFromSeven.php
+```
 
 ## Changelog
 
