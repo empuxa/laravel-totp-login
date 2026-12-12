@@ -14,8 +14,6 @@ use Illuminate\Validation\ValidationException;
 
 class IdentifierRequest extends BaseRequest
 {
-    public bool $allowedToSend = true;
-
     public $user;
 
     /**
@@ -47,8 +45,6 @@ class IdentifierRequest extends BaseRequest
         try {
             $this->ensureIsNotRateLimited();
         } catch (ValidationException) {
-            $this->allowedToSend = false;
-
             return;
         }
 

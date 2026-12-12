@@ -38,3 +38,19 @@ it('shares the code attempt limit across inputs resolving to the same account', 
     expect(RateLimiter::attempts($key))->toBe(1);
     expect(now()->lessThan($user->fresh()->login_totp_code_valid_until))->toBeTrue();
 });
+
+it('counts valid-format code submissions across accounts per IP', function () {
+    config(['totp-login.code.max_attempts_per_ip' => 1]);
+    $user = createUser();
+    $this->withSession(['email' => 'missing@example.com'])
+        ->post(route('totp-login.code.handle'), ['code' => str_split('999999')])
+        ->assertSessionHasErrors('code');
+    $this->withSession(['email' => $user->email])
+        ->post(route('totp-login.code.handle'), ['code' => str_split('123456')])
+        ->assertSessionHasErrors('code');
+    $this->assertGuest();
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.3'])
+        ->post(route('totp-login.code.handle'), ['code' => str_split('123456')])
+        ->assertSessionHasNoErrors();
+    $this->assertAuthenticatedAs($user);
+});

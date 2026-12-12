@@ -27,7 +27,7 @@ class HandleIdentifierRequest extends Controller
         $user = $request->getAuthenticatedUser();
 
         if ($user !== null) {
-            CreateAndSendLoginCode::dispatch($user, $request->ip());
+            CreateAndSendLoginCode::dispatchSync($user, $request->ip(), false, true);
         }
 
         session([

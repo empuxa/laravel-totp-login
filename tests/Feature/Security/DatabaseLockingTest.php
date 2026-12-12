@@ -145,7 +145,7 @@ describe('Database Row Locking', function () {
         expect(Auth::user()->email)->toBe('user1@example.com');
     });
 
-    it('handles database transaction rollback on validation failure', function () {
+    it('preserves the stored code on validation failure', function () {
         $user = createUser([
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
@@ -159,7 +159,6 @@ describe('Database Row Locking', function () {
                 'code' => [9, 9, 9, 9, 9, 9],
             ]);
 
-        // Validation fails, transaction should roll back
         $response->assertStatus(302);
         $response->assertSessionHasErrors('code');
 
@@ -169,7 +168,8 @@ describe('Database Row Locking', function () {
         // User record should remain unchanged (no data corruption)
         $freshUser = config('totp-login.model')::find($user->id);
 
-        expect($freshUser)->not->toBeNull();
+        expect($freshUser->login_totp_code)->toBe($user->login_totp_code)
+            ->and($freshUser->login_totp_code_valid_until)->toBe((string) $user->login_totp_code_valid_until);
     });
 
     it('keeps the code invalid after a completed login', function () {

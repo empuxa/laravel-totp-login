@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'session_expired' => 'Deine Sitzung ist abgelaufen. Bitte fordere einen neuen Code an.',
     'handle_identifier_request' => ['success' => 'Falls dieses Konto sich anmelden kann, wird ein Code gesendet. Bitte prüfe deine Nachrichten.'],
     'handle_code_request' => [
         'success' => 'Login erfolgreich.',

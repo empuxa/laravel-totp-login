@@ -22,7 +22,7 @@
             @csrf
 
             <div class="space-y-6">
-                @error ('email')
+                @error (config('totp-login.columns.identifier'))
                     <div class="rounded-md bg-red-50 dark:bg-red-400 p-4 text-sm">
                         <div class="flex items-center">
                             <div class="flex-shrink-0">

@@ -44,3 +44,17 @@ it('rejects missing accounts and missing hashes with the configured hasher', fun
         $this->assertGuest();
     }
 })->with(['bcrypt', 'argon2id']);
+
+it('keeps delivery failures private on both request and replacement', function () {
+    $user = createUser();
+    Notification::shouldReceive('send')->twice()->andThrow(new RuntimeException('fixture mail error'));
+    $missing = $this->post(route('totp-login.identifier.handle'), ['email' => 'missing@example.com']);
+    $message = session('message');
+    $this->post(route('totp-login.identifier.handle'), ['email' => $user->email])
+        ->assertRedirect($missing->headers->get('Location'))->assertSessionHasNoErrors();
+    expect(session('message'))->toBe($message);
+    $this->post(route('totp-login.code.handle'), ['code' => str_split('999999')])
+        ->assertSessionHasErrors(['code' => __('totp-login::controller.handle_code_request.error.invalid')]);
+    expect(now()->greaterThan($user->fresh()->login_totp_code_valid_until))->toBeTrue();
+    $this->assertGuest();
+});

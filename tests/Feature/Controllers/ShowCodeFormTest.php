@@ -2,10 +2,10 @@
 
 use Empuxa\TotpLogin\Models\User;
 
-it('cannot render code screen because of missing session', function () {
+it('redirects missing sessions to the identifier form', function () {
     $response = $this->get(route('totp-login.code.form'));
 
-    $response->assertServerError();
+    $response->assertRedirect(route('totp-login.identifier.form'))->assertSessionHasErrors(['email' => __('totp-login::controller.session_expired')]);
 });
 
 it('can render code screen', function () {

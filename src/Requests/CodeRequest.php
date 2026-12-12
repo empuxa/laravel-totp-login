@@ -25,7 +25,7 @@ use Illuminate\Validation\ValidationException;
 class CodeRequest extends BaseRequest
 {
     /**
-     * @var Model
+     * @var Model|null
      */
     public $user;
 
@@ -75,28 +75,43 @@ class CodeRequest extends BaseRequest
             throw new MissingCodeException;
         }
 
+        // Count requests across accounts before doing a lookup or expensive hash work.
+        if (config('totp-login.code.enable_throttling', true) !== false) {
+            $ipKey = 'totp-login:code-ip:' . hash('sha256', (string) $this->ip());
+            if (RateLimiter::hit($ipKey) > config('totp-login.code.max_attempts_per_ip', 30)) {
+                $this->rejectRateLimitedCode($ipKey);
+            }
+        }
+
         // Validate and consume under the same row lock on the model's connection.
-        $expired = (new (config('totp-login.model')))->getConnection()->transaction(function (): bool {
+        $connection = (new (config('totp-login.model')))->getConnection();
+        $result = $connection->transaction(function (): bool|ValidationException {
             $this->user = $this->getUserModel(session(config('totp-login.columns.identifier')), true);
 
             $this->ensureIsNotRateLimited();
 
-            if (is_null($this->user)) {
-                $this->validateCode();
-            }
-
-            if (now() >= $this->user->{config('totp-login.columns.code_valid_until')}) {
+            if ($this->user !== null && now() >= $this->user->{config('totp-login.columns.code_valid_until')}) {
                 return true;
             }
 
-            $this->validateCode();
+            try {
+                $this->validateCode();
+            } catch (ValidationException $failure) {
+                // Commit the failed attempt before throwing. The database cache
+                // may use the same connection as the locked user row.
+                return $failure;
+            }
 
             ResetLoginCode::dispatchSync($this->user);
 
             return false;
         });
 
-        if ($expired) {
+        if ($result instanceof ValidationException) {
+            throw $result;
+        }
+
+        if ($result) {
             $this->ensureCodeIsNotExpired();
         }
 
@@ -123,7 +138,12 @@ class CodeRequest extends BaseRequest
             return;
         }
 
-        $sessionKey = 'rate_limited_code_' . $this->throttleKey();
+        $this->rejectRateLimitedCode($this->throttleKey());
+    }
+
+    private function rejectRateLimitedCode(string $key): never
+    {
+        $sessionKey = 'rate_limited_code_' . $key;
 
         // Check if this is the first time hitting the rate limit or a continued attempt
         if (! session()->has($sessionKey)) {
@@ -166,7 +186,7 @@ class CodeRequest extends BaseRequest
 
         try {
             $identifierRequest->ensureIsNotRateLimited();
-            CreateAndSendLoginCode::dispatchSync($this->user, $this->ip(), true);
+            CreateAndSendLoginCode::dispatchSync($this->user, $this->ip(), true, true);
         } catch (ValidationException) {
             // Keep the expired-code response neutral when resend is limited.
         }
@@ -176,27 +196,10 @@ class CodeRequest extends BaseRequest
         ]);
     }
 
-    /**
-     * Checks if the superpin feature is allowed in the current environment.
-     * Superpin provides a universal code for testing/development that bypasses normal validation.
-     * The environment list excludes production; identifier exceptions are separate.
-     */
     public static function runsOnAllowedEnvironment(?string $environment = null): bool
     {
-        return filled($environment)
-               && $environment !== 'production'
-               && in_array($environment, config('totp-login.superpin.environments', ['local', 'testing']), true);
-    }
-
-    /**
-     * Checks if a specific identifier (email/phone) is allowed to bypass environment restrictions.
-     * Useful for allowing specific test accounts to use superpin even in staging environments.
-     * Configure via 'totp-login.superpin.bypassing_identifiers' config array.
-     */
-    public static function bypassesRestrictions(?string $identifier = null): bool
-    {
-        return filled($identifier)
-               && in_array($identifier, config('totp-login.superpin.bypassing_identifiers', []), true);
+        return in_array($environment, ['local', 'testing'], true)
+            && in_array($environment, config('totp-login.superpin.environments', ['local', 'testing']), true);
     }
 
     /**
@@ -220,14 +223,12 @@ class CodeRequest extends BaseRequest
         );
 
         // Keep hash verification before the superpin decision.
-        $codeMatchesSuperPin = $this->formattedCode === (string) config('totp-login.superpin.pin', false);
-        $superPinAllowed = $codeMatchesSuperPin && (
-            self::runsOnAllowedEnvironment(app()->environment()) ||
-            self::bypassesRestrictions($this->user?->{config('totp-login.columns.identifier')})
-        );
+        $pin = (string) config('totp-login.superpin.pin', false);
+        $superPinAllowed = $pin !== ''
+            && self::runsOnAllowedEnvironment(app()->environment())
+            && hash_equals($pin, $this->formattedCode);
 
-        // Validation succeeds if either hash matches or superpin is valid
-        if ($this->user !== null && (($storedHash !== null && $hashCheckResult) || $superPinAllowed)) {
+        if ($this->user !== null && $storedHash !== null && ($hashCheckResult || $superPinAllowed)) {
             return;
         }
 

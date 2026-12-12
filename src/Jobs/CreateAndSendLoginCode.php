@@ -18,6 +18,7 @@ class CreateAndSendLoginCode
         public $user,
         public readonly string $ip = '',
         public readonly bool $onlyIfExpired = false,
+        public readonly bool $reportDeliveryFailure = false,
     ) {}
 
     /**
@@ -93,6 +94,13 @@ class CreateAndSendLoginCode
 
                     if ($updated > 0) {
                         $this->user->{$columns['code_valid_until']} = $expiredAt;
+                    }
+
+                    // HTTP callers must not disclose whether an account received mail.
+                    if ($this->reportDeliveryFailure) {
+                        report($exception);
+
+                        return;
                     }
 
                     throw $exception;

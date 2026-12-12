@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'session_expired' => 'Your session expired. Please request a new code.',
     'handle_identifier_request' => ['success' => 'If this account can sign in, a code will be sent. Please check your messages.'],
     'handle_code_request' => [
         'success' => 'Successfully logged in.',

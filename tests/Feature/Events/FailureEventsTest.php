@@ -131,8 +131,7 @@ describe('Code Phase Failure Events', function () {
             'code' => [1, 2, 3, 4, 5, 6],
         ]);
 
-        // MissingSessionInformation exception
-        $response->assertStatus(500);
+        $response->assertRedirect(route('totp-login.identifier.form'))->assertSessionHasErrors(['email' => __('totp-login::controller.session_expired')]);
 
         $event = config('totp-login.events.missing_session_information', MissingSessionInformation::class);
         Event::assertDispatched($event, function ($e) {

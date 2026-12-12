@@ -119,6 +119,9 @@ return [
          */
         'max_attempts'      => 5,
 
+        // All well-formed code requests per IP per minute, across accounts.
+        'max_attempts_per_ip' => 30,
+
         /**
          * Validation rules for the PIN input.
          * Null derives required|array|size from code.length at request time.
@@ -147,20 +150,8 @@ return [
          */
         'pin'                   => env('TOTP_LOGIN_SUPERPIN', false),
 
-        /**
-         * Environments where the superpin feature is allowed.
-         * The environment list never permits production. The identifier bypass below
-         * can still permit production; it is evaluated separately.
-         * Default: ['local', 'testing']
-         */
+        // Only local and testing are permitted. Remove either to restrict further.
         'environments'          => ['local', 'testing'],
-
-        /**
-         * Specific user identifiers that can bypass the environment check for the superpin.
-         * Useful for testing in production or providing vendor access with test accounts.
-         * Default: []
-         */
-        'bypassing_identifiers' => [],
     ],
 
     /**
