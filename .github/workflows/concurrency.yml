@@ -39,7 +39,7 @@ jobs:
       - run: composer install --prefer-dist --no-interaction
       - run: php tests/integration/concurrent.php mysql
         env:
-          OTP_DB_PORT: ${{ job.services.mysql.ports[3306] }}
+          OTP_DB_PORT: ${{ job.services.mysql.ports['3306'] }}
       - run: php tests/integration/concurrent.php pgsql
         env:
-          OTP_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+          OTP_DB_PORT: ${{ job.services.postgres.ports['5432'] }}
