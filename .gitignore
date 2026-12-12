@@ -16,3 +16,5 @@ vendor
 CLAUDE.md
 settings.json
 test-results
+
+.phpunit.cache/
