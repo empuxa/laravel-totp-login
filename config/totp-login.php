@@ -79,7 +79,7 @@ return [
         // Shared across identifiers requested from the same IP.
         'max_attempts_per_ip' => 20,
 
-        // Minimum seconds between messages to the same account.
+        // Delay resends until the cooldown expires or the code is consumed.
         'resend_cooldown'     => 30,
 
         /**
@@ -87,6 +87,9 @@ return [
          * Default: 'required|string|email'
          */
         'validation'          => 'required|string|email',
+
+        // Defer both initial and replacement messages until HTTP termination.
+        'send_after_response' => false,
 
         /**
          * Whether to enable throttling for the identifier request.
@@ -102,14 +105,14 @@ return [
          * Note that longer PINs may affect layout design.
          * Default: 6
          */
-        'length'            => 6,
+        'length'              => 6,
 
         /**
          * Time in seconds before the PIN expires.
          * This duration is stored in the `login_totp_code_valid_until` column.
          * Default: 600
          */
-        'expires_in'        => 600,
+        'expires_in'          => 600,
 
         /**
          * Maximum number of PIN entry attempts allowed per minute.
@@ -117,7 +120,7 @@ return [
          * Refer to Laravel's RateLimiter for more details.
          * Default: 5
          */
-        'max_attempts'      => 5,
+        'max_attempts'        => 5,
 
         // All well-formed code requests per IP per minute, across accounts.
         'max_attempts_per_ip' => 30,
@@ -127,14 +130,14 @@ return [
          * Null derives required|array|size from code.length at request time.
          * Set explicit rules to override this default.
          */
-        'validation'        => null,
+        'validation'          => null,
 
         /**
          * Whether to enable throttling for PIN entry attempts.
          * This blocks the user for 60 seconds after exceeding `max_attempts` within a minute.
          * Default: true
          */
-        'enable_throttling' => true,
+        'enable_throttling'   => true,
     ],
 
     'superpin'     => [
@@ -148,10 +151,10 @@ return [
          * If `TOTP_LOGIN_SUPERPIN` is set to false, the feature is disabled.
          * Default: env('TOTP_LOGIN_SUPERPIN', false)
          */
-        'pin'                   => env('TOTP_LOGIN_SUPERPIN', false),
+        'pin'          => env('TOTP_LOGIN_SUPERPIN', false),
 
         // Only local and testing are permitted. Remove either to restrict further.
-        'environments'          => ['local', 'testing'],
+        'environments' => ['local', 'testing'],
     ],
 
     /**

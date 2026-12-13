@@ -1,14 +1,13 @@
 <?php
 
 use Empuxa\TotpLogin\Requests\CodeRequest;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 
 it('validates and accepts configured code lengths including leading zeros', function (string $code) {
     config(['totp-login.code.length' => strlen($code)]);
-    $user = createUser(['login_totp_code' => Hash::make($code)]);
+    $user = createUser(code: $code);
     $this->withSession(['email' => $user->email])->post(route('totp-login.code.handle'), [
         'code' => str_split($code),
     ])->assertSessionHasNoErrors();

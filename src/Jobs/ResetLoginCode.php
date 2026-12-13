@@ -20,6 +20,7 @@ class ResetLoginCode
      */
     public function handle(): void
     {
+        $this->user->{config('totp-login.columns.code')} = null;
         $this->user->{config('totp-login.columns.code_valid_until')} = now()->subMinute();
         $this->user->saveQuietly();
     }

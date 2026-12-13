@@ -1,11 +1,12 @@
 <?php
 
+use Empuxa\TotpLogin\Support\LoginCodeHash;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 
 it('executes the real hash check for each code validation path', function (string $scenario) {
     Notification::fake();
-    $hash = Hash::make('123456');
+    $hash = Hash::make(LoginCodeHash::input('user@example.com', '123456'));
     $user = createUser([
         'login_totp_code'             => $scenario === 'missing' ? null : $hash,
         'login_totp_code_valid_until' => now()->addMinutes(10),
@@ -20,7 +21,7 @@ it('executes the real hash check for each code validation path', function (strin
     Hash::shouldReceive('make')->zeroOrMoreTimes()
         ->andReturnUsing(fn ($plain) => $hasher->make($plain));
     Hash::shouldReceive('check')->once()->withArgs(function ($plain, $stored) use ($scenario, $code, $hash, $hasher) {
-        expect($plain)->toBe($code);
+        expect($plain)->toBe(LoginCodeHash::input('user@example.com', $code));
         if ($scenario !== 'missing') {
             expect($stored)->toBe($hash);
         }

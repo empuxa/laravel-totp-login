@@ -64,19 +64,17 @@ class IdentifierRequest extends BaseRequest
             return;
         }
 
-        $accountAttempts = RateLimiter::hit($this->throttleKey());
-        $ipKey = 'totp-login:request-ip:' . hash('sha256', (string) $this->ip());
-        $ipAttempts = RateLimiter::hit($ipKey);
-
-        if ($accountAttempts <= config('totp-login.identifier.max_attempts')
-            && $ipAttempts <= config('totp-login.identifier.max_attempts_per_ip', 20)) {
-            return;
+        $key = 'totp-login:request-ip:' . hash('sha256', (string) $this->ip());
+        if (RateLimiter::hit($key) <= config('totp-login.identifier.max_attempts_per_ip', 20)) {
+            $key = $this->throttleKey();
+            if (RateLimiter::hit($key) <= config('totp-login.identifier.max_attempts')) {
+                return;
+            }
         }
 
-        $sessionKey = 'rate_limited_identifier_' . $this->throttleKey();
+        $sessionKey = 'rate_limited_identifier_' . $key;
 
-        // Check if this is the first time hitting the rate limit or a continued attempt
-        if (! session()->has($sessionKey)) {
+        if ($this->firstLockout($sessionKey, $key)) {
             // First time hitting rate limit - fire IdentifierRateLimitExceeded event
             $event = config('totp-login.events.identifier_rate_limit_exceeded', IdentifierRateLimitExceeded::class);
             event(new $event(null, $this));
@@ -84,16 +82,13 @@ class IdentifierRequest extends BaseRequest
             // Also fire the general Laravel Lockout event
             $lockoutEvent = config('totp-login.events.lockout', Lockout::class);
             event(new $lockoutEvent($this));
-
-            // Mark that rate limit has been hit
-            session()->put($sessionKey, now()->timestamp);
         } else {
             // Continued attempts after rate limit - fire IdentifierRateLimitContinued event
             $event = config('totp-login.events.identifier_rate_limit_continued', IdentifierRateLimitContinued::class);
             event(new $event(null, $this));
         }
 
-        $seconds = RateLimiter::availableIn($this->throttleKey());
+        $seconds = RateLimiter::availableIn($key);
 
         throw ValidationException::withMessages([
             config('totp-login.columns.identifier') => trans('auth.throttle', [

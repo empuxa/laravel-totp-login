@@ -80,14 +80,15 @@ See the published [config file](/config/totp-login.php) for detailed explanation
 | --- | --- | --- |
 | `identifier.max_attempts` | 5 | Requests per normalized identifier per 60-second window, including successful and unknown-account requests |
 | `identifier.max_attempts_per_ip` | 20 | Requests per IP across accounts per 60-second window |
-| `identifier.resend_cooldown` | 30 | Minimum seconds between messages to one account |
+| `identifier.resend_cooldown` | 30 | Cooldown in seconds for resending an unconsumed code |
+| `identifier.send_after_response` | false | Defer initial and replacement messages until HTTP termination |
 | `code.max_attempts` | 5 | Failed code checks before the next attempt is blocked |
 | `code.max_attempts_per_ip` | 30 | Well-formed code submissions per IP per minute across accounts, including successful submissions |
 | `code.length` | 6 | Number of digits generated and accepted by default |
 | `code.expires_in` | 600 | Code lifetime in seconds |
 | `code.validation` | `null` | Derive `required|array|size:<length>` at request time; explicit rules override this |
 
-Manual requests and automatic replacement of expired codes share account/IP limits and the send cooldown. A blocked resend does not change the stored code. Setting `identifier.enable_throttling` to `false` disables request limits and the send cooldown. `code.enable_throttling` controls code-attempt blocking separately.
+Manual requests and automatic replacement of expired codes share account/IP limits and the send cooldown. A blocked resend leaves the stored code unchanged. Consuming a code ends its cooldown. A new login still counts toward request limits. Requests from an already blocked IP do not count toward another account’s limit. Setting `identifier.enable_throttling` to `false` disables request limits and the send cooldown. `code.enable_throttling` controls code-attempt blocking separately.
 
 Use a shared cache supporting atomic locks across application instances, and a shared rate-limiter store. Configure trusted proxies correctly so client IPs cannot be spoofed. The send lock expires after 120 seconds. Set notification transport timeouts below that lease. Avoid changing the cache prefix between instances.
 
@@ -95,6 +96,8 @@ Rejected attempts are committed before returning a validation error, including w
 
 ### Upgrading from 7.x
 
+- Users with codes issued before 7.2.0 must request a new code. Keep the application key consistent across instances and restart workers. Rebuild cached routes so submitted codes stay out of flashed input.
+- The package migration already allows a null code. If you use a custom schema, make the code column nullable before deploying. Consumption clears the stored hash.
 - Update Laravel and PHP to a supported combination before upgrading the package. Remove `superpin.bypassing_identifiers` and any calls to `CodeRequest::bypassesRestrictions()`. Only `local` and `testing` can enable a superpin.
 - Add `code.max_attempts_per_ip` to published configuration if you need to change the default of 30. Code-limit events can carry a null user when the IP check stops a request before a lookup.
 - Missing sessions redirect to the identifier form. Update published translations for `session_expired`, `handle_identifier_request.success` and `handle_code_request.error.invalid`.
@@ -385,7 +388,9 @@ will automatically use these custom event classes without any changes to your su
 
 The configured model's connection wraps code lookup, validation and consumption in one transaction. A successful code is expired before the transaction releases its row lock. The controller reuses the validated user. Session regeneration rotates the session ID and CSRF token; it does not erase unrelated session data.
 
-Code creation and reset run synchronously. Creation invoked inside an existing transaction is deferred until that transaction commits. Code storage commits before notification delivery. A failed synchronous delivery expires only its own code and releases the send reservation, so automatic or manual retry can try again. A newer code written in the meantime is preserved. The built-in HTTP endpoints report synchronous notification errors internally and preserve the neutral response. Direct job calls still throw by default. Custom notifications may introduce their own queue semantics.
+By default, code creation and reset run synchronously. Creation invoked inside an existing transaction is deferred until that transaction commits. Code storage commits before notification delivery. A failed or suppressed synchronous delivery expires only its own code and releases the send reservation, so automatic or manual retry can try again. A newer code written in the meantime is preserved. The built-in HTTP endpoints report synchronous notification errors internally and preserve the neutral response. Direct job calls still throw by default. The synchronous Laravel channel manager must emit `NotificationSent` for at least one channel. Custom dispatchers and queued notifications must handle their own delivery failures.
+
+Set `identifier.send_after_response` to `true` to defer HTTP-triggered delivery until Laravel terminates the request. This can reduce mail-related timing differences when the server flushes the response early. Work runs in the same process without durable retries. Keep transport timeouts short and monitor errors.
 
 Neutral responses remove the direct account-existence signal, but are not a constant-time guarantee. Synchronous notification delivery, generating a dummy hash for missing codes, expiry handling and custom listeners can have different durations. Use the internal events for monitoring without exposing those distinctions to clients.
 

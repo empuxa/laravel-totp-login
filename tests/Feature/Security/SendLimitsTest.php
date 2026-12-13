@@ -3,6 +3,7 @@
 use Empuxa\TotpLogin\Jobs\CreateAndSendLoginCode;
 use Empuxa\TotpLogin\Notifications\LoginCode;
 use Empuxa\TotpLogin\Requests\IdentifierRequest;
+use Empuxa\TotpLogin\Support\LoginCodeHash;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
@@ -61,7 +62,7 @@ it('expires an undelivered replacement so automatic retry can send a usable code
     CreateAndSendLoginCode::dispatchSync($user, '', true);
     $notification = Notification::sent($user, LoginCode::class)->sole();
     $code = implode('', $notification->toMail($user->fresh())->viewData['code']);
-    expect(Hash::check($code, $user->fresh()->login_totp_code))->toBeTrue();
+    expect(Hash::check(LoginCodeHash::input($user->email, $code), $user->fresh()->login_totp_code))->toBeTrue();
     $this->withSession(['email' => $user->email])->post(route('totp-login.code.handle'), [
         'code' => str_split($code),
     ])->assertSessionHasNoErrors();
@@ -83,4 +84,37 @@ it('preserves a newer code when an earlier notification fails', function () {
     expect(fn () => CreateAndSendLoginCode::dispatchSync($user))->toThrow(RuntimeException::class, 'earlier send failed');
     expect($user->fresh()->login_totp_code)->toBe($newHash);
     expect((string) $user->fresh()->login_totp_code_valid_until)->toBe($newExpiry->toDateTimeString());
+});
+
+it('does not charge another account for requests from a blocked IP', function () {
+    Notification::fake();
+    config(['totp-login.identifier.max_attempts_per_ip' => 1, 'totp-login.identifier.max_attempts' => 1]);
+    $user = createUser();
+    $route = route('totp-login.identifier.handle');
+    $this->post($route, ['email' => 'unknown@example.com']);
+    $this->post($route, ['email' => $user->email])->assertSessionHasNoErrors();
+    Notification::assertNothingSent();
+    $request = IdentifierRequest::create('/', 'POST', ['email' => $user->email]);
+    expect(RateLimiter::attempts($request->throttleKey()))->toBe(0);
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.6'])->post($route, ['email' => $user->email]);
+    Notification::assertSentToTimes($user, LoginCode::class, 1);
+});
+
+it('allows immediate login after logout without resetting the request budget', function () {
+    Notification::fake();
+    config(['totp-login.identifier.max_attempts' => 2]);
+    $user = createUser();
+    $route = route('totp-login.identifier.handle');
+    foreach ([1, 2] as $count) {
+        $this->post($route, ['email' => $user->email])->assertSessionHasNoErrors();
+        Notification::assertSentToTimes($user, LoginCode::class, $count);
+        $code = Notification::sent($user, LoginCode::class)->last()->toMail($user->fresh())->viewData['code'];
+        $this->post(route('totp-login.code.handle'), ['code' => $code])->assertSessionHasNoErrors();
+        $this->assertAuthenticatedAs($user);
+        expect($user->fresh()->login_totp_code)->toBeNull();
+        auth()->logout();
+        session()->invalidate();
+    }
+    $this->post($route, ['email' => $user->email])->assertSessionHasNoErrors();
+    Notification::assertSentToTimes($user, LoginCode::class, 2);
 });

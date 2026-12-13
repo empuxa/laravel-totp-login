@@ -1,14 +1,12 @@
 <?php
 
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Session;
 
 describe('Session Fixation Protection', function () {
     it('regenerates session after successful login', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -44,7 +42,6 @@ describe('Session Fixation Protection', function () {
     it('session regeneration is called during successful authentication', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -76,7 +73,6 @@ describe('Session Fixation Protection', function () {
         $code = '123456';
         $victim = createUser([
             config('totp-login.columns.identifier')       => 'victim@example.com',
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -105,7 +101,6 @@ describe('Session Fixation Protection', function () {
     it('maintains user authentication after session regeneration', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -159,7 +154,6 @@ describe('Session Fixation Protection', function () {
         $code = '123456';
         $user = createUser([
             config('totp-login.columns.identifier')       => 'testuser@example.com',
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -186,7 +180,6 @@ describe('Session Fixation Protection', function () {
     it('rejects sequential reuse with an old session identifier', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
