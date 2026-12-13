@@ -17,4 +17,7 @@ CLAUDE.md
 settings.json
 test-results
 
+node_modules
+playwright-report
+
 .phpunit.cache/
