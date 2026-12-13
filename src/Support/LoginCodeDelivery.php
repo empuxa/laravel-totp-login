@@ -2,9 +2,9 @@
 
 namespace Empuxa\TotpLogin\Support;
 
+use Closure;
 use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Notifications\Notification;
@@ -15,22 +15,23 @@ final class LoginCodeDelivery
     /** @var array<string, bool> */
     private array $pending = [];
 
-    public function send(Model $user, object $notification): bool
+    public function send(Closure $notify, object $notification): bool
     {
         // Only Laravel's synchronous channel manager provides immediate channel receipts.
         if (! ($notification instanceof Notification) || $notification instanceof ShouldQueue
             || ! (app(Dispatcher::class) instanceof ChannelManager)) {
-            $user->notify($notification);
+            $notify($notification);
 
             return true;
         }
 
         // Laravel clones notifications per channel, preserving the notification ID.
-        $id = $notification->id ??= (string) Str::uuid();
+        $id = $notification->id ?: (string) Str::uuid();
+        $notification->id = $id;
         $this->pending[$id] = false;
 
         try {
-            $user->notify($notification);
+            $notify($notification);
 
             return $this->pending[$id];
         } finally {
@@ -40,7 +41,11 @@ final class LoginCodeDelivery
 
     public function record(NotificationSent $event): void
     {
-        $id = $event->notification->id ?? null;
+        if ($this->pending === []) {
+            return;
+        }
+
+        $id = $event->notification->id;
         if (isset($this->pending[$id]) && ($event->channel !== 'mail' || $event->response !== null)) {
             $this->pending[$id] = true;
         }

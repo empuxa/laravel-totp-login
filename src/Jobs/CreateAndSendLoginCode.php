@@ -71,7 +71,9 @@ class CreateAndSendLoginCode
 
         $result = $connection->transaction(function (): ?array {
             $columns = config('totp-login.columns');
-            $user = LoginUsers::query($this->user)->whereKey($this->userId)->lockForUpdate()->first();
+            $query = LoginUsers::query($this->user)->whereKey($this->userId);
+            $query->lockForUpdate();
+            $user = $query->first();
 
             if ($user === null || (string) $user->{$columns['identifier']} !== $this->identifier) {
                 return null;
@@ -103,7 +105,7 @@ class CreateAndSendLoginCode
             $issuedId = $user->getKey();
 
             try {
-                $sent = app(LoginCodeDelivery::class)->send($user, new $notification($code, $this->ip));
+                $sent = app(LoginCodeDelivery::class)->send($user->notify(...), new $notification($code, $this->ip));
             } catch (Throwable $exception) {
                 $sent = false;
             }
