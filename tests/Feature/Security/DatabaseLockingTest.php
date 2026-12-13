@@ -2,7 +2,6 @@
 
 use Empuxa\TotpLogin\Requests\CodeRequest;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
 
@@ -10,7 +9,6 @@ describe('Database Row Locking', function () {
     it('successfully authenticates with database locking in place', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -32,7 +30,6 @@ describe('Database Row Locking', function () {
     it('rejects sequential reuse after a completed login', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -71,7 +68,6 @@ describe('Database Row Locking', function () {
     it('releases lock after successful validation', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -119,13 +115,11 @@ describe('Database Row Locking', function () {
         $code = '123456';
         $user1 = createUser([
             config('totp-login.columns.identifier')       => 'user1@example.com',
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
         $user2 = createUser([
             config('totp-login.columns.identifier')       => 'user2@example.com',
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 
@@ -175,7 +169,6 @@ describe('Database Row Locking', function () {
     it('keeps the code invalid after a completed login', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 

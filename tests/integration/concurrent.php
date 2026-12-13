@@ -2,6 +2,7 @@
 
 use Empuxa\TotpLogin\Models\User;
 use Empuxa\TotpLogin\Requests\CodeRequest;
+use Empuxa\TotpLogin\Support\LoginCodeHash;
 use Empuxa\TotpLogin\Tests\TestbenchTestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +14,7 @@ use Symfony\Component\Process\Process;
 require __DIR__ . '/../../vendor/autoload.php';
 
 putenv('PGGSSENCMODE=disable');
-putenv('APP_KEY=base64:' . base64_encode(random_bytes(32)));
+putenv('APP_KEY=base64:' . base64_encode(str_repeat('x', 32)));
 
 class ParallelLogin extends TestbenchTestCase
 {
@@ -60,14 +61,14 @@ class ParallelLogin extends TestbenchTestCase
         $schema->create('users', function (Blueprint $table) {
             $table->id();
             $table->string('email')->unique();
-            $table->string('login_totp_code');
+            $table->string('login_totp_code')->nullable();
             $table->timestamp('login_totp_code_valid_until');
             $table->timestamps();
         });
 
         $workers = [];
         try {
-            User::create(['email' => 'user@example.com', 'login_totp_code' => Hash::make('123456'), 'login_totp_code_valid_until' => now()->addMinutes(5)]);
+            User::create(['email' => 'user@example.com', 'login_totp_code' => Hash::make(LoginCodeHash::input('user@example.com', '123456')), 'login_totp_code_valid_until' => now()->addMinutes(5)]);
 
             // Hold the row until both independent connections reach SELECT FOR UPDATE.
             $db->transaction(function () use ($driver, $prefix, &$workers) {

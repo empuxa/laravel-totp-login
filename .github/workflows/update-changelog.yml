@@ -17,11 +17,29 @@ jobs:
         with:
           ref: main
 
-      - name: Update Changelog
-        uses: stefanzweifel/changelog-updater-action@v1
-        with:
-          latest-version: ${{ github.event.release.name }}
-          release-notes: ${{ github.event.release.body }}
+      - name: Date the prepared release heading
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PUBLISHED_AT: ${{ github.event.release.published_at }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, re
+          from datetime import date
+          from pathlib import Path
+
+          version = os.environ["RELEASE_TAG"].removeprefix("v")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("Expected a stable version tag")
+          published = date.fromisoformat(os.environ["PUBLISHED_AT"][:10])
+          path = Path("CHANGELOG.md")
+          text = path.read_text()
+          pending = f"## {version} (unreleased)\n"
+          released = f"## v{version} - {published}\n"
+          if pending in text and f"## v{version} - " not in text:
+              path.write_text(text.replace(pending, released, 1))
+          elif released not in text:
+              raise SystemExit("Missing or inconsistent release heading")
+          PYTHON
 
       - name: Commit updated CHANGELOG
         uses: stefanzweifel/git-auto-commit-action@v7

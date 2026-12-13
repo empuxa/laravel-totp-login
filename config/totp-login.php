@@ -65,6 +65,9 @@ return [
          */
         'validation'        => 'required|string|email',
 
+        // Defer both initial and replacement messages until HTTP termination.
+        'send_after_response' => false,
+
         /**
          * Whether to enable throttling for the identifier request.
          * This blocks the user for 60 seconds after exceeding `max_attempts` within a minute.

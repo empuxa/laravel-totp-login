@@ -2,6 +2,10 @@
 
 namespace Empuxa\TotpLogin\Jobs;
 
+use Empuxa\TotpLogin\Support\LoginCodeDelivery;
+use Empuxa\TotpLogin\Support\LoginCodeHash;
+use Empuxa\TotpLogin\Support\LoginUsers;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Hash;
@@ -12,11 +16,40 @@ class CreateAndSendLoginCode
     use Dispatchable;
     use SerializesModels;
 
+    private readonly string $identifier;
+
+    private readonly mixed $userId;
+
     public function __construct(
         public $user,
         public readonly string $ip = '',
         public readonly bool $onlyIfExpired = false,
-    ) {}
+    ) {
+        $this->identifier = (string) $user->{config('totp-login.columns.identifier')};
+        $this->userId = $user->getKey();
+    }
+
+    public static function forRequest($user, string $ip, bool $onlyIfExpired = false): void
+    {
+        $job = new self($user, $ip, $onlyIfExpired);
+        $bus = app(Dispatcher::class);
+
+        if (! config('totp-login.identifier.send_after_response', false)) {
+            $bus->dispatchSync($job);
+
+            return;
+        }
+
+        // Register the callback only after a successful commit, never on rollback.
+        $connection = $user->getConnection();
+        if ($connection->transactionLevel() > 0) {
+            $connection->afterCommit(fn () => $bus->dispatchAfterResponse($job));
+
+            return;
+        }
+
+        $bus->dispatchAfterResponse($job);
+    }
 
     /**
      * Generates a random OTP code, hashes it, stores it in the database, and sends it to the user.
@@ -38,17 +71,24 @@ class CreateAndSendLoginCode
 
         $result = $connection->transaction(function (): ?array {
             $columns = config('totp-login.columns');
-            $user = $this->user->newQuery()->whereKey($this->user->getKey())->lockForUpdate()->firstOrFail();
+            $user = LoginUsers::query($this->user)->whereKey($this->userId)->lockForUpdate()->first();
+
+            if ($user === null || (string) $user->{$columns['identifier']} !== $this->identifier) {
+                return null;
+            }
 
             if ($this->onlyIfExpired && now() < $user->{$columns['code_valid_until']}) {
                 return null;
             }
 
             $code = self::createCode();
-            $user->{$columns['code']} = Hash::make($code);
+            $user->{$columns['code']} = Hash::make(LoginCodeHash::input($this->identifier, $code));
             $user->{$columns['code_valid_until']} = now()->addSeconds(config('totp-login.code.expires_in'));
             $user->saveQuietly();
-            $this->user->setRawAttributes($user->getAttributes(), true);
+            foreach ([$columns['code'], $columns['code_valid_until']] as $column) {
+                $this->user->setAttribute($column, $user->getAttribute($column));
+                $this->user->syncOriginalAttribute($column);
+            }
 
             return [$user, $code];
         });
@@ -63,8 +103,12 @@ class CreateAndSendLoginCode
             $issuedId = $user->getKey();
 
             try {
-                $user->notify(new $notification($code, $this->ip));
+                $sent = app(LoginCodeDelivery::class)->send($user, new $notification($code, $this->ip));
             } catch (Throwable $exception) {
+                $sent = false;
+            }
+
+            if (! $sent) {
                 // Compare and expire in one update: never invalidate a newer
                 // code that another writer stored while this send was pending.
                 $expiredAt = now()->subMinute();
@@ -74,9 +118,12 @@ class CreateAndSendLoginCode
 
                 if ($updated > 0) {
                     $this->user->{$columns['code_valid_until']} = $expiredAt;
+                    $this->user->syncOriginalAttribute($columns['code_valid_until']);
                 }
 
-                throw $exception;
+                if (isset($exception)) {
+                    throw $exception;
+                }
             }
         }
     }

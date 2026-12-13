@@ -2,8 +2,10 @@
 
 namespace Empuxa\TotpLogin\Requests;
 
+use Empuxa\TotpLogin\Support\LoginUsers;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\RateLimiter;
 
 class BaseRequest extends FormRequest
 {
@@ -20,16 +22,7 @@ class BaseRequest extends FormRequest
 
     public function getUserModel(?string $identifier = null, bool $lock = false): ?Model
     {
-        $query = config('totp-login.model')::query();
-
-        // Optional: Define a totpLoginScope() method on your User model to filter which users
-        // can use OTP login (e.g., only active users, specific roles, etc.).
-        // Example: public static function totpLoginScope() { return static::where('active', true); }
-        if (method_exists(config('totp-login.model'), 'totpLoginScope')) {
-            $query = config('totp-login.model')::totpLoginScope();
-        }
-
-        $query = $query->where(
+        $query = LoginUsers::query(new (config('totp-login.model')))->where(
             config('totp-login.columns.identifier'),
             $identifier ?? $this->input(config('totp-login.columns.identifier')),
         );
@@ -43,5 +36,17 @@ class BaseRequest extends FormRequest
         }
 
         return $query->first();
+    }
+
+    protected function firstLockout(string $sessionKey, string $key): bool
+    {
+        $until = now()->timestamp + RateLimiter::availableIn($key);
+        if (session()->get($sessionKey) === $until) {
+            return false;
+        }
+
+        session()->put($sessionKey, $until);
+
+        return true;
     }
 }

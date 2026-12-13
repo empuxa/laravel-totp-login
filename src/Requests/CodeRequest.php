@@ -13,6 +13,7 @@ use Empuxa\TotpLogin\Exceptions\MissingCode as MissingCodeException;
 use Empuxa\TotpLogin\Exceptions\MissingSessionInformation as MissingSessionInformationException;
 use Empuxa\TotpLogin\Jobs\CreateAndSendLoginCode;
 use Empuxa\TotpLogin\Jobs\ResetLoginCode;
+use Empuxa\TotpLogin\Support\LoginCodeHash;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Database\Eloquent\Model;
@@ -136,8 +137,7 @@ class CodeRequest extends BaseRequest
 
         $sessionKey = 'rate_limited_code_' . $this->throttleKey();
 
-        // Check if this is the first time hitting the rate limit or a continued attempt
-        if (! session()->has($sessionKey)) {
+        if ($this->firstLockout($sessionKey, $this->throttleKey())) {
             // First time hitting rate limit - fire CodeRateLimitExceeded event
             $event = config('totp-login.events.code_rate_limit_exceeded', CodeRateLimitExceeded::class);
             event(new $event($this->user, $this));
@@ -145,9 +145,6 @@ class CodeRequest extends BaseRequest
             // Also fire the general Laravel Lockout event
             $lockoutEvent = config('totp-login.events.lockout', Lockout::class);
             event(new $lockoutEvent($this));
-
-            // Mark that rate limit has been hit
-            session()->put($sessionKey, now()->timestamp);
         } else {
             // Continued attempts after rate limit - fire CodeRateLimitContinued event
             $event = config('totp-login.events.code_rate_limit_continued', CodeRateLimitContinued::class);
@@ -179,7 +176,7 @@ class CodeRequest extends BaseRequest
         // Send a new PIN for better UX.
         // SECURITY NOTE: This convenience feature could be abused for spam. Consider adding
         // additional rate limiting if you notice abuse patterns in your logs.
-        CreateAndSendLoginCode::dispatchSync($this->user, $this->ip(), true);
+        CreateAndSendLoginCode::forRequest($this->user, (string) $this->ip(), true);
 
         throw ValidationException::withMessages([
             'code' => __('totp-login::controller.handle_code_request.error.expired'),
@@ -226,7 +223,7 @@ class CodeRequest extends BaseRequest
         // A dummy must use the configured algorithm; bcrypt hashes are rejected
         // by Laravel's Argon drivers. Missing hashes never authenticate a user.
         $hashCheckResult = Hash::check(
-            $this->formattedCode,
+            LoginCodeHash::input((string) $this->user?->{config('totp-login.columns.identifier')}, $this->formattedCode),
             $storedHash ?? Hash::make(Str::random(32)),
         );
 

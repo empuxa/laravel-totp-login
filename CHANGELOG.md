@@ -2,8 +2,12 @@
 
 All notable changes to `laravel-totp-login` will be documented in this file.
 
-## 7.1.1 (unreleased)
+## 7.2.0 (unreleased)
 
+- Optionally defer login messages until after the HTTP response with `identifier.send_after_response`.
+- Bind codes to the stored identifier and application key. Request a fresh code after upgrading from 7.1 or earlier.
+- Recheck account eligibility before issuance, preserve pending model edits and expire suppressed synchronous notifications.
+- Keep submitted codes out of session input and distinguish new lockouts from continued attempts.
 - Persist failed verification attempts when the limiter shares the user database connection.
 - Consume each accepted code under the user row lock and log in the verified model.
 - Commit replacement codes before delivery and expire undelivered codes without overwriting newer ones.

@@ -3,7 +3,6 @@
 use Empuxa\TotpLogin\Notifications\LoginCode;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -104,9 +103,8 @@ function loginWithCode(array $code): void
 
     $user = createUser([
         config('totp-login.columns.identifier')       => $formattedCode . '@example.com',
-        config('totp-login.columns.code')             => Hash::make($formattedCode),
         config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
-    ]);
+    ], $formattedCode);
 
     $response = test()
         ->withSession([

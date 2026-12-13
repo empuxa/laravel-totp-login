@@ -153,7 +153,19 @@ TOTP_LOGIN_SUPERPIN=123456
 **Production warning** — In the v7 line, configured bypassing identifiers can still enable
 the superpin in production. Leave the pin unset and the identifier list empty on production systems.
 
-### Security update for 7.1.1
+### Upgrading to 7.2.0
+
+Codes issued before 7.2.0 no longer work. Ask users to request a new code. New codes
+are bound to the stored identifier and the application key. Deploy all instances together
+with the same key and restart long-running workers. Clear or rebuild cached routes to
+enable protection against flashing codes to the session.
+
+Set `identifier.send_after_response` to `true` to defer initial and replacement messages until
+Laravel terminates the HTTP request. This can reduce mail-related timing differences when
+the server flushes the response early. The default is synchronous. Deferred work runs in the
+same process without durable retries. Keep transport timeouts short and monitor errors.
+Laravel's synchronous notification channels must emit `NotificationSent`. Custom dispatchers
+and queued notifications must handle their own delivery failures.
 
 No schema changes are required. Successful verification now consumes the code inside the
 model transaction. Custom controllers should remove any later reset. The configured number

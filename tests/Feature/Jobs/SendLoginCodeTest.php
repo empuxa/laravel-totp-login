@@ -2,6 +2,7 @@
 
 use Empuxa\TotpLogin\Jobs\CreateAndSendLoginCode;
 use Empuxa\TotpLogin\Notifications\LoginCode;
+use Empuxa\TotpLogin\Support\LoginCodeHash;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 
@@ -40,7 +41,7 @@ it('persists the replacement code sent after expiry and accepts it', function ()
     $notification = Notification::sent($user, LoginCode::class)->sole();
     $code = implode('', $notification->toMail($user->fresh())->viewData['code']);
     expect($user->fresh()->login_totp_code)->not->toBe($oldHash);
-    expect(Hash::check($code, $user->fresh()->login_totp_code))->toBeTrue();
+    expect(Hash::check(LoginCodeHash::input($user->email, $code), $user->fresh()->login_totp_code))->toBeTrue();
     expect(now()->lessThan($user->fresh()->login_totp_code_valid_until))->toBeTrue();
     $this->post(route('totp-login.code.handle'), ['code' => str_split($code)])->assertSessionHasNoErrors();
     $this->assertAuthenticatedAs($user);

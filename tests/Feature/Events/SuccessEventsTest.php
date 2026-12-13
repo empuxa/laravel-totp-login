@@ -3,7 +3,6 @@
 use Empuxa\TotpLogin\Events\LoggedInViaTotp;
 use Empuxa\TotpLogin\Events\LoginRequestViaTotp;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Hash;
 
 describe('Success Events', function () {
     beforeEach(function () {
@@ -31,7 +30,6 @@ describe('Success Events', function () {
     it('dispatches LoggedInViaTotp event when user successfully logs in', function () {
         $code = '123456';
         $user = createUser([
-            config('totp-login.columns.code')             => Hash::make($code),
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
         ]);
 

@@ -1,7 +1,9 @@
 <?php
 
+use Empuxa\TotpLogin\Support\LoginCodeHash;
 use Empuxa\TotpLogin\Tests\TestbenchTestCase;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 /*
@@ -46,9 +48,9 @@ expect()->extend('toBeOne', function () {
 /**
  * @param  array<int|string,mixed>  $params
  */
-function createUser(array $params = []): Model
+function createUser(array $params = [], string $code = '123456'): Model
 {
-    return config('totp-login.model')::create(array_merge(
+    $attributes = array_merge(
         // Default Laravel params
         [
             'name'              => 'Test User',
@@ -60,11 +62,15 @@ function createUser(array $params = []): Model
         ],
         // Default package params
         [
-            // Hash for "123456"
-            config('totp-login.columns.code')             => '$2y$10$DJDW1ZCcd.6iqtq/JdivDuWTUCDxVES/efzv1e61CKLhdIJPupzI6',
             config('totp-login.columns.code_valid_until') => now()->addMinutes(5),
         ],
         // Additional test params
         $params,
-    ));
+    );
+    $column = config('totp-login.columns.code');
+    if (! array_key_exists($column, $attributes)) {
+        $attributes[$column] = Hash::make(LoginCodeHash::input($attributes[config('totp-login.columns.identifier')], $code));
+    }
+
+    return config('totp-login.model')::create($attributes);
 }
