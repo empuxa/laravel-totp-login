@@ -24,24 +24,5 @@ it('runs on allowed environment', function () {
 
     Config::set('totp-login.superpin.environments', ['staging']);
 
-    expect(CodeRequest::runsOnAllowedEnvironment('staging'))->toBeTrue();
-});
-
-it('bypasses restrictions', function () {
-    expect(CodeRequest::bypassesRestrictions(''))->toBeFalse();
-    expect(CodeRequest::bypassesRestrictions())->toBeFalse();
-
-    Config::set('totp-login.superpin.pin', 333333);
-    Config::set('totp-login.superpin.environments', ['non-existing']);
-    Config::set('totp-login.superpin.bypassing_identifiers', ['test@example.com']);
-
-    $data = [
-        'test@example.com'  => true,
-        'test@*'            => false,
-        'test2@example.com' => false,
-    ];
-
-    foreach ($data as $email => $expected) {
-        expect(CodeRequest::bypassesRestrictions($email))->toBe($expected);
-    }
+    expect(CodeRequest::runsOnAllowedEnvironment('staging'))->toBeFalse();
 });

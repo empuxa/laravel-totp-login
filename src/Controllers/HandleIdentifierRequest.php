@@ -12,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 class HandleIdentifierRequest extends Controller
 {
     /**
-     * Handles the first step of TOTP authentication: identifier (email/phone) submission.
+     * Handles the first step of OTP authentication: identifier (email/phone) submission.
      * Validates the identifier, generates a code, sends it to the user, and stores
      * the identifier in session for the second step (code verification).
      *
@@ -26,15 +26,20 @@ class HandleIdentifierRequest extends Controller
 
         $user = $request->getAuthenticatedUser();
 
-        CreateAndSendLoginCode::forRequest($user, (string) $request->ip());
+        if ($user !== null) {
+            CreateAndSendLoginCode::forRequest($user, (string) $request->ip());
+        }
 
         session([
             config('totp-login.columns.identifier') => $identifierData,
         ]);
 
         $event = config('totp-login.events.login_request_via_totp', LoginRequestViaTotp::class);
-        event(new $event($user, $request));
+        if ($user !== null) {
+            event(new $event($user, $request));
+        }
 
-        return redirect(route('totp-login.code.form'));
+        return redirect(route('totp-login.code.form'))
+            ->with('message', __('totp-login::controller.handle_identifier_request.success'));
     }
 }

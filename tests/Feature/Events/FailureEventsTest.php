@@ -39,7 +39,7 @@ describe('Identifier Phase Failure Events', function () {
             config('totp-login.columns.identifier') => 'nonexistent@example.com',
         ]);
 
-        $response->assertSessionHasErrors();
+        $response->assertSessionHasNoErrors();
 
         $event = config('totp-login.events.user_not_found', UserNotFound::class);
         Event::assertDispatched($event, function ($e) {
@@ -50,7 +50,7 @@ describe('Identifier Phase Failure Events', function () {
     it('dispatches IdentifierRateLimitExceeded event when rate limit is hit', function () {
         Config::set('totp-login.identifier.enable_throttling', true);
 
-        for ($i = 0; $i < config('totp-login.identifier.max_attempts'); $i++) {
+        for ($i = 0; $i <= config('totp-login.identifier.max_attempts'); $i++) {
             $this->post(route('totp-login.identifier.handle'), [
                 config('totp-login.columns.identifier') => 'nonexistent@example.com',
             ]);
@@ -65,7 +65,7 @@ describe('Identifier Phase Failure Events', function () {
     it('dispatches both IdentifierRateLimitExceeded and Lockout events for backward compatibility', function () {
         Config::set('totp-login.identifier.enable_throttling', true);
 
-        for ($i = 0; $i < config('totp-login.identifier.max_attempts'); $i++) {
+        for ($i = 0; $i <= config('totp-login.identifier.max_attempts'); $i++) {
             $this->post(route('totp-login.identifier.handle'), [
                 config('totp-login.columns.identifier') => 'nonexistent@example.com',
             ]);
@@ -85,7 +85,7 @@ describe('Identifier Phase Failure Events', function () {
         Event::fake();
 
         // Hit rate limit first
-        for ($i = 0; $i < config('totp-login.identifier.max_attempts'); $i++) {
+        for ($i = 0; $i <= config('totp-login.identifier.max_attempts'); $i++) {
             $this->post(route('totp-login.identifier.handle'), [
                 config('totp-login.columns.identifier') => 'nonexistent@example.com',
             ]);
@@ -131,8 +131,7 @@ describe('Code Phase Failure Events', function () {
             'code' => [1, 2, 3, 4, 5, 6],
         ]);
 
-        // MissingSessionInformation exception
-        $response->assertStatus(500);
+        $response->assertRedirect(route('totp-login.identifier.form'))->assertSessionHasErrors(['email' => __('totp-login::controller.session_expired')]);
 
         $event = config('totp-login.events.missing_session_information', MissingSessionInformation::class);
         Event::assertDispatched($event, function ($e) {

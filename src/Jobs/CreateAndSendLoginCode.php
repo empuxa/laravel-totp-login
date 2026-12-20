@@ -4,11 +4,15 @@ namespace Empuxa\TotpLogin\Jobs;
 
 use Empuxa\TotpLogin\Support\LoginCodeDelivery;
 use Empuxa\TotpLogin\Support\LoginCodeHash;
+use Empuxa\TotpLogin\Support\LoginCodeLimits;
 use Empuxa\TotpLogin\Support\LoginUsers;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Throwable;
 
 class CreateAndSendLoginCode
@@ -20,10 +24,13 @@ class CreateAndSendLoginCode
 
     private readonly mixed $userId;
 
+    private bool $handled = false;
+
     public function __construct(
         public $user,
         public readonly string $ip = '',
         public readonly bool $onlyIfExpired = false,
+        public readonly bool $reportDeliveryFailure = false,
     ) {
         $this->identifier = (string) $user->{config('totp-login.columns.identifier')};
         $this->userId = $user->getKey();
@@ -31,10 +38,10 @@ class CreateAndSendLoginCode
 
     public static function forRequest($user, string $ip, bool $onlyIfExpired = false): void
     {
-        $job = new self($user, $ip, $onlyIfExpired);
+        $job = new self($user, $ip, $onlyIfExpired, true);
         $bus = app(Dispatcher::class);
 
-        if (! config('totp-login.identifier.send_after_response', false)) {
+        if (! config('totp-login.identifier.send_after_response', true)) {
             $bus->dispatchSync($job);
 
             return;
@@ -59,6 +66,12 @@ class CreateAndSendLoginCode
      */
     public function handle(): void
     {
+        // A reused Laravel application can run the same termination callback again.
+        if ($this->handled) {
+            return;
+        }
+        $this->handled = true;
+
         $connection = $this->user->getConnection();
 
         // Laravel may invoke afterCommit immediately inside a test transaction.
@@ -74,7 +87,24 @@ class CreateAndSendLoginCode
 
     private function sendAfterCommit(): void
     {
-        $result = $this->user->getConnection()->transaction(function (): ?array {
+        $key = 'totp-login:send:' . hash('sha256', Str::lower($this->identifier));
+        $throttled = config('totp-login.identifier.enable_throttling', true) !== false;
+        $lock = $throttled ? Cache::lock($key . ':lock', 120) : null;
+
+        if ($lock && ! $lock->get()) {
+            return;
+        }
+
+        try {
+            $this->issueAndDeliver($throttled ? $key : null);
+        } finally {
+            $lock?->release();
+        }
+    }
+
+    private function issueAndDeliver(?string $cooldownKey): void
+    {
+        $result = $this->user->getConnection()->transaction(function () use ($cooldownKey): ?array {
             $columns = config('totp-login.columns');
             $query = LoginUsers::query($this->user)->whereKey($this->userId);
             $query->lockForUpdate();
@@ -84,14 +114,40 @@ class CreateAndSendLoginCode
                 return null;
             }
 
+            // Tie the cooldown to this issuance. A consumed code has no hash,
+            // even if a slow delivery finishes after verification.
+            $currentHash = $user->getRawOriginal($columns['code']);
+            if ($cooldownKey !== null && $currentHash !== null
+                && Cache::get($cooldownKey) === hash('sha256', $currentHash)) {
+                return null;
+            }
+
             if ($this->onlyIfExpired && now() < $user->{$columns['code_valid_until']}) {
                 return null;
+            }
+
+            // Serialize the per-account check and charge under the same row lock.
+            $accountKey = null;
+            if ($cooldownKey !== null) {
+                $accountKey = 'totp-login:issuance:' . LoginCodeLimits::accountKey($user);
+                if (RateLimiter::tooManyAttempts($accountKey, config('totp-login.identifier.max_sends_per_account', 10))) {
+                    return null;
+                }
+
+                // Manual requests already reserved their IP slot in IdentifierRequest.
+                if ($this->onlyIfExpired && LoginCodeLimits::reserveRequest($this->ip) !== null) {
+                    return null;
+                }
             }
 
             $code = self::createCode();
             $user->{$columns['code']} = Hash::make(LoginCodeHash::input($this->identifier, $code));
             $user->{$columns['code_valid_until']} = now()->addSeconds(config('totp-login.code.expires_in'));
             $user->saveQuietly();
+            if ($accountKey !== null) {
+                RateLimiter::hit($accountKey);
+            }
+
             foreach ([$columns['code'], $columns['code_valid_until']] as $column) {
                 $this->user->setAttribute($column, $user->getAttribute($column));
                 $this->user->syncOriginalAttribute($column);
@@ -128,9 +184,21 @@ class CreateAndSendLoginCode
                     $this->user->syncOriginalAttribute($columns['code_valid_until']);
                 }
 
-                if (isset($exception)) {
-                    throw $exception;
+                if (! isset($exception)) {
+                    return;
                 }
+
+                if ($this->reportDeliveryFailure) {
+                    report($exception);
+
+                    return;
+                }
+
+                throw $exception;
+            }
+
+            if ($cooldownKey !== null) {
+                Cache::put($cooldownKey, hash('sha256', $issuedHash), max(1, (int) config('totp-login.identifier.resend_cooldown', 30)));
             }
         }
     }

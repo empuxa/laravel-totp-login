@@ -31,7 +31,8 @@ it('does not send email to user with wrong email', function () {
         config('totp-login.columns.identifier') => 'not_existing@example.com',
     ]);
 
-    $response->assertSessionHasErrors('email', __('auth.failed'));
+    $response->assertSessionHasNoErrors();
+    $response->assertRedirect(route('totp-login.code.form'));
 
     expect(Auth::check())->toBeFalse();
 
@@ -44,7 +45,7 @@ it('does not send email to user with rate limit', function () {
     Event::fake();
     Notification::fake();
 
-    for ($i = 0; $i < config('totp-login.identifier.max_attempts'); $i++) {
+    for ($i = 0; $i <= config('totp-login.identifier.max_attempts'); $i++) {
         $this->post(route('totp-login.identifier.handle'), [
             config('totp-login.columns.identifier') => 'non_existing@example.com',
         ]);

@@ -6,6 +6,7 @@ use Empuxa\TotpLogin\Events\IdentifierRateLimitContinued;
 use Empuxa\TotpLogin\Events\IdentifierRateLimitExceeded;
 use Empuxa\TotpLogin\Events\InvalidIdentifierFormat;
 use Empuxa\TotpLogin\Events\UserNotFound;
+use Empuxa\TotpLogin\Support\LoginCodeLimits;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Support\Facades\RateLimiter;
@@ -42,13 +43,15 @@ class IdentifierRequest extends BaseRequest
      */
     public function authenticate(): void
     {
-        $this->ensureIsNotRateLimited();
+        try {
+            $this->ensureIsNotRateLimited();
+        } catch (ValidationException) {
+            return;
+        }
 
         // This check might not be required if your validation rules already ensure
         // the user exists (e.g., via 'exists:users,email' rule in config).
         $this->checkIfUserExists();
-
-        RateLimiter::clear($this->throttleKey());
 
         session()->forget('rate_limited_identifier_' . $this->throttleKey());
     }
@@ -62,13 +65,17 @@ class IdentifierRequest extends BaseRequest
             return;
         }
 
-        if (! RateLimiter::tooManyAttempts($this->throttleKey(), config('totp-login.identifier.max_attempts') - 1)) {
-            return;
+        $key = LoginCodeLimits::reserveRequest((string) $this->ip());
+        if ($key === null) {
+            $key = $this->throttleKey();
+            if (RateLimiter::hit($key) <= config('totp-login.identifier.max_attempts')) {
+                return;
+            }
         }
 
-        $sessionKey = 'rate_limited_identifier_' . $this->throttleKey();
+        $sessionKey = 'rate_limited_identifier_' . $key;
 
-        if ($this->firstLockout($sessionKey, $this->throttleKey())) {
+        if ($this->firstLockout($sessionKey, $key)) {
             // First time hitting rate limit - fire IdentifierRateLimitExceeded event
             $event = config('totp-login.events.identifier_rate_limit_exceeded', IdentifierRateLimitExceeded::class);
             event(new $event(null, $this));
@@ -82,7 +89,7 @@ class IdentifierRequest extends BaseRequest
             event(new $event(null, $this));
         }
 
-        $seconds = RateLimiter::availableIn($this->throttleKey());
+        $seconds = RateLimiter::availableIn($key);
 
         throw ValidationException::withMessages([
             config('totp-login.columns.identifier') => trans('auth.throttle', [
@@ -102,20 +109,15 @@ class IdentifierRequest extends BaseRequest
             return;
         }
 
-        RateLimiter::hit($this->throttleKey());
-
         $event = config('totp-login.events.user_not_found', UserNotFound::class);
         event(new $event(null, $this));
 
-        throw ValidationException::withMessages([
-            config('totp-login.columns.identifier') => __('auth.failed'),
-        ]);
     }
 
     public function throttleKey(): string
     {
-        // Throttle key includes IP address to prevent user enumeration attacks.
-        // An attacker could otherwise test multiple identifiers from the same IP.
-        return Str::lower($this->input(config('totp-login.columns.identifier'))) . '|' . $this->ip();
+        $identifier = Str::lower($this->input(config('totp-login.columns.identifier')));
+
+        return 'totp-login:request-client:' . hash('sha256', $identifier . "\0" . $this->ip());
     }
 }

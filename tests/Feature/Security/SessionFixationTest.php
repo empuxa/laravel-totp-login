@@ -12,6 +12,7 @@ describe('Session Fixation Protection', function () {
 
         // Store the original session ID
         Session::put(config('totp-login.columns.identifier'), $user->email);
+        Session::put('unrelated_value', 'preserved');
         $oldSessionId = Session::getId();
 
         // Attempt to log in
@@ -35,6 +36,7 @@ describe('Session Fixation Protection', function () {
         $newSessionId = Session::getId();
         expect($newSessionId)->not->toBe($oldSessionId)
             ->and($newSessionId)->not->toBeEmpty();
+        expect(session('unrelated_value'))->toBe('preserved');
     });
 
     it('session regeneration is called during successful authentication', function () {
@@ -175,7 +177,7 @@ describe('Session Fixation Protection', function () {
             ->and(Auth::id())->toBe($user->id);
     });
 
-    it('handles concurrent login attempts safely', function () {
+    it('rejects sequential reuse with an old session identifier', function () {
         $code = '123456';
         $user = createUser([
             config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
@@ -196,11 +198,11 @@ describe('Session Fixation Protection', function () {
         $response1->assertStatus(302);
         expect(Auth::check())->toBeTrue();
 
-        // Logout to simulate second concurrent attempt
+        // Logout before the second sequential attempt
         Auth::logout();
         Session::flush();
 
-        // Second concurrent request with old session (should fail or be rate limited)
+        // Second sequential request with old session (should fail or be rate limited)
         Session::setId($sessionId1);
         Session::start();
         Session::put(config('totp-login.columns.identifier'), $user->email);

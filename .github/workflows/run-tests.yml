@@ -2,46 +2,67 @@ name: Tests
 
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        php: [8.5, 8.4, 8.3, 8.2]
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+        laravel: ['12', '13']
         stability: [prefer-lowest, prefer-stable]
+        exclude:
+          - php: '8.2'
+            laravel: '13'
+          - php: '8.6'
+            laravel: '12'
         include:
-          - os: ubuntu-latest
-            php: '8.6'
-            stability: prefer-stable
+          - laravel: '12'
+            testbench: '^10.14'
+          - laravel: '13'
+            testbench: '^11.4'
 
-    name: P${{ matrix.php }} - ${{ matrix.stability }} - ${{ matrix.os }}
-
+    name: PHP ${{ matrix.php }} - Laravel ${{ matrix.laravel }} - ${{ matrix.stability }} - ${{ matrix.os }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
-          coverage: xdebug
-
-      - name: Setup problem matchers
-        run: |
-          echo "::add-matcher::${{ runner.tool_cache }}/php.json"
-          echo "::add-matcher::${{ runner.tool_cache }}/phpunit.json"
+          extensions: dom, curl, mbstring, zip, pdo_sqlite, intl, fileinfo
+          coverage: none
 
       - name: Select Pest 5 on PHP 8.6
         if: matrix.php == '8.6'
-        run: composer require --dev --no-update "pestphp/pest-plugin-laravel:^5.0" "phpstan/phpstan:^2.4" "orchestra/testbench:^11.4"
+        run: composer require --dev --no-update "pestphp/pest-plugin-laravel:^5.0"
 
       - name: Install dependencies
-        run: composer update --${{ matrix.stability }} --prefer-dist --no-interaction
+        run: composer update --with "orchestra/testbench:${{ matrix.testbench }}" --${{ matrix.stability }} --prefer-dist --no-interaction
+      - run: composer audit --locked
+      - run: composer test
 
-      - name: Execute tests
-        env:
-          XDEBUG_MODE: coverage
-        run: composer test
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - run: composer validate --strict
+      - run: composer install --prefer-dist --no-interaction
+      - run: composer analyse
+      - name: Load the v7.1.0 migration, published config and views
+        uses: actions/checkout@v7
+        with:
+          ref: v7.1.0
+          path: build/legacy
+          sparse-checkout: |
+            config
+            database
+            resources
+      - run: vendor/bin/pest --no-coverage tests/integration/UpgradeFromSeven.php

@@ -10,13 +10,6 @@ class LoginCode extends Notification
 {
     public function __construct(protected readonly string $code, protected readonly string $ip) {}
 
-    /**
-     * @param  array<string>  $notifiable
-     *
-     * @phpcsSuppress SlevomatCodingStandard.Functions.UnusedParameter.UnusedParameter
-     *
-     * @SuppressWarnings(PHPMD.UnusedFormalParameter)
-     */
     public function via(mixed $notifiable): array
     {
         return ['mail'];

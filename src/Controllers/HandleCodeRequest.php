@@ -31,7 +31,7 @@ class HandleCodeRequest extends Controller
 
         if (is_null($user)) {
             throw ValidationException::withMessages([
-                'code' => __('auth.failed'),
+                'code' => __('totp-login::controller.handle_code_request.error.invalid'),
             ]);
         }
 

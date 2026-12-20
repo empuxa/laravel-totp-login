@@ -59,7 +59,7 @@ return [
         'middleware' => ['web', 'guest'],
 
         /**
-         * Prefix for the login routes. This will be the base path for all TOTP login routes.
+         * Prefix for the login routes. This will be the base path for all OTP login routes.
          * For example, 'login' creates routes at /login and /login/code
          * Change to 'auth' to create routes at /auth and /auth/code
          * Default: 'login'
@@ -68,29 +68,32 @@ return [
     ],
 
     'identifier'   => [
-        /**
-         * The maximum number of attempts allowed per minute for identifying a user.
-         * After exceeding this limit, the user is blocked for 60 seconds.
-         * Refer to Laravel's RateLimiter for more details.
-         * Default: 5
-         */
-        'max_attempts'        => 5,
+        // Manual requests per normalized identifier and IP per minute.
+        'max_attempts'          => 5,
+
+        // Manual requests and eligible automatic replacements across accounts per IP per minute.
+        'max_attempts_per_ip'   => 60,
+
+        // Codes issued per account per minute across all IPs, including replacements.
+        'max_sends_per_account' => 10,
+
+        // Delay resends until the cooldown expires or the code is consumed.
+        'resend_cooldown'       => 30,
 
         /**
          * Validation rules for the identifier, typically an email.
          * Default: 'required|string|email'
          */
-        'validation'          => 'required|string|email',
+        'validation'            => 'required|string|email',
 
         // Defer both initial and replacement messages until HTTP termination.
-        'send_after_response' => false,
+        'send_after_response'   => true,
 
         /**
-         * Whether to enable throttling for the identifier request.
-         * This blocks the user for 60 seconds after exceeding `max_attempts` within a minute.
+         * Enable request limits, the per-account issuance limit and the resend cooldown.
          * Default: true
          */
-        'enable_throttling'   => true,
+        'enable_throttling'     => true,
     ],
 
     'code'         => [
@@ -99,14 +102,14 @@ return [
          * Note that longer PINs may affect layout design.
          * Default: 6
          */
-        'length'            => 6,
+        'length'              => 6,
 
         /**
          * Time in seconds before the PIN expires.
          * This duration is stored in the `login_totp_code_valid_until` column.
          * Default: 600
          */
-        'expires_in'        => 600,
+        'expires_in'          => 600,
 
         /**
          * Maximum number of PIN entry attempts allowed per minute.
@@ -114,20 +117,24 @@ return [
          * Refer to Laravel's RateLimiter for more details.
          * Default: 5
          */
-        'max_attempts'      => 5,
+        'max_attempts'        => 5,
+
+        // Failed code checks per IP per minute across accounts, including expired codes.
+        'max_attempts_per_ip' => 30,
 
         /**
          * Validation rules for the PIN input.
-         * Default: 'required|array|size:6'
+         * Null derives required|array|size from code.length at request time.
+         * Set explicit rules to override this default.
          */
-        'validation'        => 'required|array|size:6',
+        'validation'          => null,
 
         /**
          * Whether to enable throttling for PIN entry attempts.
          * This blocks the user for 60 seconds after exceeding `max_attempts` within a minute.
          * Default: true
          */
-        'enable_throttling' => true,
+        'enable_throttling'   => true,
     ],
 
     'superpin'     => [
@@ -141,21 +148,10 @@ return [
          * If `TOTP_LOGIN_SUPERPIN` is set to false, the feature is disabled.
          * Default: env('TOTP_LOGIN_SUPERPIN', false)
          */
-        'pin'                   => env('TOTP_LOGIN_SUPERPIN', false),
+        'pin'          => env('TOTP_LOGIN_SUPERPIN', false),
 
-        /**
-         * Environments where all eligible accounts may use the superpin.
-         * Production and prod always require an explicit account exception.
-         * Default: ['local', 'testing']
-         */
-        'environments'          => ['local', 'testing'],
-
-        /**
-         * Exact stored identifiers of dedicated demo or review accounts that may
-         * use the configured superpin in any environment, including production.
-         * Default: []
-         */
-        'bypassing_identifiers' => [],
+        // Only local and testing are permitted. Remove either to restrict further.
+        'environments' => ['local', 'testing'],
     ],
 
     /**
@@ -166,13 +162,13 @@ return [
 
     'events'       => [
         /**
-         * Triggered when a user requests a TOTP login code.
+         * Triggered when a user requests a OTP login code.
          * Default: \Empuxa\TotpLogin\Events\LoginRequestViaTotp::class
          */
         'login_request_via_totp'          => LoginRequestViaTotp::class,
 
         /**
-         * Triggered when a user successfully logs in using TOTP.
+         * Triggered when a user successfully logs in using OTP.
          * Default: \Empuxa\TotpLogin\Events\LoggedInViaTotp::class
          */
         'logged_in_via_totp'              => LoggedInViaTotp::class,
@@ -220,13 +216,13 @@ return [
         'invalid_code_format'             => InvalidCodeFormat::class,
 
         /**
-         * Triggered when the TOTP code has expired.
+         * Triggered when the OTP code has expired.
          * Default: \Empuxa\TotpLogin\Events\CodeExpired::class
          */
         'code_expired'                    => CodeExpired::class,
 
         /**
-         * Triggered when an incorrect TOTP code is entered.
+         * Triggered when an incorrect OTP code is entered.
          * Default: \Empuxa\TotpLogin\Events\IncorrectCode::class
          */
         'incorrect_code'                  => IncorrectCode::class,

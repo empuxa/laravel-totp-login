@@ -1,10 +1,12 @@
 <?php
 
 use Empuxa\TotpLogin\Notifications\LoginCode;
+use Empuxa\TotpLogin\Requests\CodeRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
 
 it('cannot log in with wrong code', function () {
     Notification::fake();
@@ -230,65 +232,23 @@ it('cannot log in with superpin on wrong environment', function () {
     Notification::assertNothingSent();
 });
 
-it('can log in with superpin on wrong environment with bypassing identifier', function () {
-    Notification::fake();
-
-    Config::set('totp-login.superpin.pin', 333333);
-    Config::set('totp-login.superpin.environments', ['production']);
-    Config::set('totp-login.superpin.bypassing_identifiers', ['test@example.com']);
-
-    $user = createUser([
-        config('totp-login.columns.identifier')       => 'test@example.com',
-        config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
-    ]);
-
-    $response = $this
-        ->withSession([
-            config('totp-login.columns.identifier') => $user->{config('totp-login.columns.identifier')},
-        ])
-        ->post(route('totp-login.code.handle'), [
-            'code' => [3, 3, 3, 3, 3, 3],
-        ]);
-
-    $response->assertSessionHasNoErrors();
-
-    $response->assertRedirect(config('totp-login.redirect'));
-
-    expect(Auth::user()->id)->toBe($user->id);
-
-    Notification::assertNothingSent();
-});
-
-it('limits production superpin access to explicit account exceptions', function (string $environment, array $identifiers, bool $allowed) {
-    $user = createUser(['email' => 'review@example.com']);
+it('ignores legacy superpin exceptions outside local and testing', function (string $environment) {
+    $original = $this->app['env'];
+    $user = createUser();
     config([
         'totp-login.superpin.pin'                   => '333333',
-        'totp-login.superpin.environments'          => $allowed ? ['local', 'testing'] : [$environment],
-        'totp-login.superpin.bypassing_identifiers' => $identifiers,
+        'totp-login.superpin.environments'          => [$environment],
+        'totp-login.superpin.bypassing_identifiers' => [$user->email],
     ]);
-    $this->withSession(['email' => $user->email]);
-    $this->withHeader('X-CSRF-TOKEN', session()->token());
-    $originalEnvironment = $this->app['env'];
-    $this->app['env'] = $environment;
+
+    session(['email' => $user->email]);
+    $request = CodeRequest::create('/login/code', 'POST', ['code' => str_split('333333')]);
     try {
-        $response = $this->post(route('totp-login.code.handle'), ['code' => str_split('333333')]);
-        if ($allowed) {
-            $response->assertSessionHasNoErrors();
-        } else {
-            $response->assertSessionHasErrors('code');
-            $this->assertGuest();
-            $this->post(route('totp-login.code.handle'), ['code' => str_split('123456')])->assertSessionHasNoErrors();
-        }
-        $this->assertAuthenticatedAs($user);
-        expect(now()->greaterThan($user->fresh()->login_totp_code_valid_until))->toBeTrue();
+        $this->app['env'] = $environment;
+        expect(fn () => $request->authenticate())->toThrow(ValidationException::class);
     } finally {
-        $this->app['env'] = $originalEnvironment;
+        $this->app['env'] = $original;
     }
-})->with([
-    'explicit exception'         => ['production', ['review@example.com'], true],
-    'explicit exception in prod' => ['prod', ['review@example.com'], true],
-    'empty list'                 => ['production', [], false],
-    'different account'          => ['prod', ['other@example.com'], false],
-    'wildcard'                   => ['Production', ['review@*'], false],
-    'different case'             => ['production', ['Review@example.com'], false],
-]);
+    expect(now()->lessThan($user->fresh()->login_totp_code_valid_until))->toBeTrue();
+    $this->assertGuest();
+})->with(['production', 'staging', 'prod']);

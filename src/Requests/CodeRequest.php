@@ -14,6 +14,7 @@ use Empuxa\TotpLogin\Exceptions\MissingSessionInformation as MissingSessionInfor
 use Empuxa\TotpLogin\Jobs\CreateAndSendLoginCode;
 use Empuxa\TotpLogin\Jobs\ResetLoginCode;
 use Empuxa\TotpLogin\Support\LoginCodeHash;
+use Empuxa\TotpLogin\Support\LoginCodeLimits;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Database\Eloquent\Model;
@@ -35,7 +36,7 @@ class CodeRequest extends BaseRequest
     public function rules(): array
     {
         return [
-            'code'     => config('totp-login.code.validation'),
+            'code'     => config('totp-login.code.validation') ?? 'required|array|size:' . config('totp-login.code.length'),
             'code.*'   => 'required|numeric|digits:1',
             'remember' => [
                 'sometimes',
@@ -76,6 +77,15 @@ class CodeRequest extends BaseRequest
             throw new MissingCodeException;
         }
 
+        // Check the IP before doing expensive work. Only failed checks consume the budget.
+        $ipKey = null;
+        if (config('totp-login.code.enable_throttling', true) !== false) {
+            $ipKey = 'totp-login:code-ip-failures:' . hash('sha256', (string) $this->ip());
+            if (RateLimiter::tooManyAttempts($ipKey, config('totp-login.code.max_attempts_per_ip', 30))) {
+                $this->rejectRateLimitedCode($ipKey);
+            }
+        }
+
         // Validate and consume under the same row lock on the model's connection.
         $connection = (new (config('totp-login.model')))->getConnection();
         $result = $connection->transaction(function (): bool|ValidationException {
@@ -100,6 +110,10 @@ class CodeRequest extends BaseRequest
             return false;
         });
 
+        if ($result !== false && $ipKey !== null) {
+            RateLimiter::hit($ipKey);
+        }
+
         if ($result instanceof ValidationException) {
             throw $result;
         }
@@ -115,11 +129,7 @@ class CodeRequest extends BaseRequest
 
     public function formatCode(): string
     {
-        collect($this->input('code'))->each(function ($digit): void {
-            $this->formattedCode .= $digit;
-        });
-
-        return $this->formattedCode;
+        return $this->formattedCode = implode('', $this->input('code'));
     }
 
     /**
@@ -135,9 +145,14 @@ class CodeRequest extends BaseRequest
             return;
         }
 
-        $sessionKey = 'rate_limited_code_' . $this->throttleKey();
+        $this->rejectRateLimitedCode($this->throttleKey());
+    }
 
-        if ($this->firstLockout($sessionKey, $this->throttleKey())) {
+    private function rejectRateLimitedCode(string $key): never
+    {
+        $sessionKey = 'rate_limited_code_' . $key;
+
+        if ($this->firstLockout($sessionKey, $key)) {
             // First time hitting rate limit - fire CodeRateLimitExceeded event
             $event = config('totp-login.events.code_rate_limit_exceeded', CodeRateLimitExceeded::class);
             event(new $event($this->user, $this));
@@ -152,12 +167,7 @@ class CodeRequest extends BaseRequest
         }
 
         throw ValidationException::withMessages([
-            // SECURITY NOTE: Displaying 'seconds' could help attackers time their attempts.
-            // We expose it by default for better UX, but you can easily hide this information
-            // by customizing the translation to show a generic message instead.
-            'code' => __('totp-login::controller.handle_code_request.error.rate_limit', [
-                'seconds' => RateLimiter::availableIn($this->throttleKey()),
-            ]),
+            'code' => __('totp-login::controller.handle_code_request.error.invalid'),
         ]);
     }
 
@@ -173,41 +183,17 @@ class CodeRequest extends BaseRequest
         $event = config('totp-login.events.code_expired', CodeExpired::class);
         event(new $event($this->user, $this));
 
-        // Send a new PIN for better UX.
-        // SECURITY NOTE: This convenience feature could be abused for spam. Consider adding
-        // additional rate limiting if you notice abuse patterns in your logs.
         CreateAndSendLoginCode::forRequest($this->user, (string) $this->ip(), true);
 
         throw ValidationException::withMessages([
-            'code' => __('totp-login::controller.handle_code_request.error.expired'),
+            'code' => __('totp-login::controller.handle_code_request.error.invalid'),
         ]);
     }
 
-    /**
-     * Checks if the superpin feature is allowed in the current environment.
-     * Superpin provides a universal code for testing/development that bypasses normal validation.
-     * The identifier exception below is evaluated separately in v7.
-     */
     public static function runsOnAllowedEnvironment(?string $environment = null): bool
     {
-        return filled($environment)
-               && ! self::isProductionEnvironment($environment)
-               && in_array($environment, config('totp-login.superpin.environments', ['local', 'testing']), true);
-    }
-
-    private static function isProductionEnvironment(string $environment): bool
-    {
-        return in_array(strtolower(trim($environment)), ['production', 'prod'], true);
-    }
-
-    /**
-     * An exact match on the stored identifier overrides the environment restriction,
-     * including in production. The configured superpin must still match.
-     */
-    public static function bypassesRestrictions(?string $identifier = null): bool
-    {
-        return filled($identifier)
-               && in_array($identifier, config('totp-login.superpin.bypassing_identifiers', []), true);
+        return in_array($environment, ['local', 'testing'], true)
+            && in_array($environment, config('totp-login.superpin.environments', ['local', 'testing']), true);
     }
 
     /**
@@ -219,7 +205,6 @@ class CodeRequest extends BaseRequest
      */
     public function validateCode(): void
     {
-        $this->formattedCode = '';
         $this->formatCode();
 
         $storedHash = $this->user?->{config('totp-login.columns.code')};
@@ -234,12 +219,10 @@ class CodeRequest extends BaseRequest
         // Keep hash verification before the superpin decision.
         $pin = (string) config('totp-login.superpin.pin', false);
         $superPinAllowed = $pin !== ''
-            && hash_equals($pin, $this->formattedCode)
-            && (self::runsOnAllowedEnvironment(app()->environment())
-                || self::bypassesRestrictions($this->user?->{config('totp-login.columns.identifier')}));
+            && self::runsOnAllowedEnvironment(app()->environment())
+            && hash_equals($pin, $this->formattedCode);
 
-        // Validation succeeds if either hash matches or superpin is valid
-        if ($this->user !== null && (($storedHash !== null && $hashCheckResult) || $superPinAllowed)) {
+        if ($this->user !== null && $storedHash !== null && ($hashCheckResult || $superPinAllowed)) {
             return;
         }
 
@@ -249,22 +232,19 @@ class CodeRequest extends BaseRequest
         $event = config('totp-login.events.incorrect_code', IncorrectCode::class);
         event(new $event($this->user, $this));
 
-        // SECURITY NOTE: Displaying 'attempts_left' could help attackers optimize their strategy.
-        // We expose it by default for better UX, but you can easily hide this information
-        // by customizing the translation to show a generic message instead.
         throw ValidationException::withMessages([
-            'code' => __('totp-login::controller.handle_code_request.error.wrong_totp', [
-                'attempts_left' => config('totp-login.code.max_attempts') - RateLimiter::attempts(
-                    $this->throttleKey(),
-                ),
-            ]),
+            'code' => __('totp-login::controller.handle_code_request.error.invalid'),
         ]);
     }
 
     public function throttleKey(): string
     {
-        // Throttle key uses only the identifier (no IP) since the user is already identified.
-        // This prevents legitimate users from being locked out if their IP changes.
-        return Str::lower($this->user?->{config('totp-login.columns.identifier')} ?? session(config('totp-login.columns.identifier')));
+        if ($this->user !== null) {
+            return 'totp-login:code:account:' . LoginCodeLimits::accountKey($this->user);
+        }
+
+        return 'totp-login:code:identifier:' . hash('sha256', Str::lower(
+            (string) session(config('totp-login.columns.identifier'))
+        ));
     }
 }
