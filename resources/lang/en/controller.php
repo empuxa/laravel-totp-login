@@ -2,7 +2,7 @@
 
 return [
     'session_expired' => 'Your session expired. Please request a new code.',
-    'handle_identifier_request' => ['success' => 'If this account can sign in, a code will be sent. Please check your messages.'],
+    'handle_identifier_request' => ['success' => 'Check your messages and use the latest code you received. If no code arrives, try again later.'],
     'handle_code_request' => [
         'success' => 'Successfully logged in.',
         'error'   => [

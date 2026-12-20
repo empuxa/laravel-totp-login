@@ -135,14 +135,21 @@ it('starts a new identifier lockout after the previous window', function () {
     }
 });
 
-it('can defer both initial and replacement messages', function () {
+it('defers initial and replacement messages by default', function () {
     Bus::fake([CreateAndSendLoginCode::class]);
-    config(['totp-login.identifier.send_after_response' => true]);
     $user = createUser(['login_totp_code_valid_until' => now()->subMinute()]);
     $this->post(route('totp-login.identifier.handle'), ['email' => $user->email]);
     Bus::assertDispatchedAfterResponse(CreateAndSendLoginCode::class, fn ($job) => ! $job->onlyIfExpired);
     $this->post(route('totp-login.code.handle'), ['code' => str_split('123456')])->assertSessionHasErrors('code');
     Bus::assertDispatchedAfterResponse(CreateAndSendLoginCode::class, fn ($job) => $job->onlyIfExpired);
+});
+
+it('can explicitly send messages synchronously', function () {
+    Bus::fake([CreateAndSendLoginCode::class]);
+    config(['totp-login.identifier.send_after_response' => false]);
+    $this->post(route('totp-login.identifier.handle'), ['email' => createUser()->email]);
+    Bus::assertDispatchedSync(CreateAndSendLoginCode::class);
+    Bus::assertNotDispatchedAfterResponse(CreateAndSendLoginCode::class);
 });
 
 it('does not schedule deferred mail for rolled back changes', function () {
@@ -183,3 +190,12 @@ it('keeps a code only if at least one synchronous channel accepted it', function
     CreateAndSendLoginCode::dispatchSync($user);
     expect(now()->lessThan($user->fresh()->login_totp_code_valid_until))->toBe($eligible);
 })->with([true, false]);
+
+it('runs a deferred issuance only once across repeated HTTP termination', function () {
+    Notification::fake();
+    $user = createUser();
+    $this->post(route('totp-login.identifier.handle'), ['email' => $user->email]);
+    $this->travel(31)->seconds();
+    $this->get(route('totp-login.code.form'))->assertOk();
+    Notification::assertSentToTimes($user, LoginCode::class, 1);
+});

@@ -2,7 +2,7 @@
 
 return [
     'session_expired' => 'Deine Sitzung ist abgelaufen. Bitte fordere einen neuen Code an.',
-    'handle_identifier_request' => ['success' => 'Falls dieses Konto sich anmelden kann, wird ein Code gesendet. Bitte prüfe deine Nachrichten.'],
+    'handle_identifier_request' => ['success' => 'Prüfe deine Nachrichten und verwende den zuletzt erhaltenen Code. Falls kein Code ankommt, versuche es später erneut.'],
     'handle_code_request' => [
         'success' => 'Login erfolgreich.',
         'error'   => [

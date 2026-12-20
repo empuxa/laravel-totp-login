@@ -1,9 +1,14 @@
 <?php
 
+use Empuxa\TotpLogin\Events\CodeExpired;
+use Empuxa\TotpLogin\Events\IdentifierRateLimitContinued;
+use Empuxa\TotpLogin\Events\IdentifierRateLimitExceeded;
 use Empuxa\TotpLogin\Jobs\CreateAndSendLoginCode;
 use Empuxa\TotpLogin\Notifications\LoginCode;
 use Empuxa\TotpLogin\Requests\IdentifierRequest;
 use Empuxa\TotpLogin\Support\LoginCodeHash;
+use Illuminate\Auth\Events\Lockout;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
@@ -117,4 +122,79 @@ it('allows immediate login after logout without resetting the request budget', f
     }
     $this->post($route, ['email' => $user->email])->assertSessionHasNoErrors();
     Notification::assertSentToTimes($user, LoginCode::class, 2);
+});
+
+it('allows a different IP to request a code after cooldown despite repeated manual requests', function () {
+    Notification::fake();
+    $user = createUser();
+    $route = route('totp-login.identifier.handle');
+    for ($i = 0; $i < 6; $i++) {
+        $this->post($route, ['email' => $user->email])->assertSessionHasNoErrors();
+    }
+
+    $this->travel(31)->seconds();
+    $this->post($route, ['email' => $user->email]);
+    Notification::assertSentToTimes($user, LoginCode::class, 1);
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.3'])->post($route, ['email' => $user->email]);
+    Notification::assertSentToTimes($user, LoginCode::class, 2);
+});
+
+it('limits actual issuances across IPs and preserves the latest usable code', function () {
+    Notification::fake();
+    config(['totp-login.identifier.max_sends_per_account' => 1]);
+    $user = createUser(['login_totp_code_valid_until' => now()->subMinute()]);
+    $this->withSession(['email' => $user->email])
+        ->post(route('totp-login.code.handle'), ['code' => str_split('123456')])->assertSessionHasErrors('code');
+    $hash = $user->fresh()->login_totp_code;
+
+    $this->travel(31)->seconds();
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.3'])
+        ->post(route('totp-login.identifier.handle'), ['email' => $user->email])->assertSessionHasNoErrors();
+    Notification::assertSentToTimes($user, LoginCode::class, 1);
+    expect($user->fresh()->login_totp_code)->toBe($hash);
+    $this->travel(30)->seconds();
+    $this->post(route('totp-login.identifier.handle'), ['email' => $user->email]);
+    Notification::assertSentToTimes($user, LoginCode::class, 2);
+});
+
+it('does not charge skipped replacements or emit identifier lockouts from the code form', function () {
+    Notification::fake();
+    Event::fake([CodeExpired::class, IdentifierRateLimitExceeded::class, IdentifierRateLimitContinued::class, Lockout::class]);
+    config([
+        'totp-login.identifier.max_attempts'          => 1,
+        'totp-login.identifier.max_attempts_per_ip'   => 1,
+        'totp-login.identifier.max_sends_per_account' => 2,
+    ]);
+    $user = createUser();
+    CreateAndSendLoginCode::dispatchSync($user, '127.0.0.1', true);
+    CreateAndSendLoginCode::dispatchSync($user);
+    $user->login_totp_code_valid_until = now()->subMinute();
+    $user->saveQuietly();
+
+    for ($i = 0; $i < 5; $i++) {
+        $this->withSession(['email' => $user->email])
+            ->post(route('totp-login.code.handle'), ['code' => str_split('123456')])->assertSessionHasErrors('code');
+    }
+    Event::assertDispatchedTimes(CodeExpired::class, 5);
+    Event::assertNotDispatched(IdentifierRateLimitExceeded::class);
+    Event::assertNotDispatched(IdentifierRateLimitContinued::class);
+    Event::assertNotDispatched(Lockout::class);
+    Notification::assertSentToTimes($user, LoginCode::class, 1);
+
+    $this->travel(31)->seconds();
+    $this->post(route('totp-login.identifier.handle'), ['email' => $user->email]);
+    Notification::assertSentToTimes($user, LoginCode::class, 2);
+});
+
+it('applies the shared IP ceiling to eligible replacements without identifier events', function () {
+    Notification::fake();
+    Event::fake([IdentifierRateLimitExceeded::class, Lockout::class]);
+    config(['totp-login.identifier.max_attempts_per_ip' => 1]);
+    $user = createUser(['login_totp_code_valid_until' => now()->subMinute()]);
+    $this->post(route('totp-login.identifier.handle'), ['email' => 'missing@example.com']);
+    $this->withSession(['email' => $user->email])
+        ->post(route('totp-login.code.handle'), ['code' => str_split('123456')])->assertSessionHasErrors('code');
+    Event::assertNotDispatched(IdentifierRateLimitExceeded::class);
+    Event::assertNotDispatched(Lockout::class);
+    Notification::assertNothingSent();
 });

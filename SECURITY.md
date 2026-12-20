@@ -16,4 +16,5 @@ Version 7.2.0 adds recipient-bound codes and backports atomic code consumption a
 - Keep login outside enclosing transactions that may roll back. If another transaction controls the user connection, isolate the limiter on Redis or another connection.
 - Set notification transport timeouts below the 120-second send lock. The package checks synchronous notification receipts and exceptions. After-response delivery still runs in the HTTP worker. Handle queued delivery failures in the application.
 - Use a unique identifier within the login scope. Keep OTP hashes and expiry fields out of serialized user data and never log raw authentication requests.
-- In 8.x, superpins are disabled outside `local` and `testing`. Neutral responses do not guarantee constant response times. Synchronous delivery and custom listeners can still reveal timing differences.
+- In 8.x, superpins are disabled outside `local` and `testing`. HTTP delivery defaults to request termination. Verify that the server flushes responses before termination. Synchronous delivery, account lookup and custom listeners can still reveal timing differences despite neutral messages.
+- Tune the per-IP request ceiling for peak traffic behind shared networks. A successful verification preserves other users’ failed checks on the same IP.

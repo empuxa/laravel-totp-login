@@ -78,17 +78,22 @@ See the published [config file](/config/totp-login.php) for detailed explanation
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
-| `identifier.max_attempts` | 5 | Requests per normalized identifier per 60-second window, including successful and unknown-account requests |
-| `identifier.max_attempts_per_ip` | 20 | Requests per IP across accounts per 60-second window |
+| `identifier.max_attempts` | 5 | Manual requests per normalized identifier and IP per minute, including successful and unknown-account requests |
+| `identifier.max_attempts_per_ip` | 60 | Manual requests and eligible automatic replacements per IP per minute across accounts |
+| `identifier.max_sends_per_account` | 10 | Codes issued per account per minute across all IPs, including automatic replacements |
 | `identifier.resend_cooldown` | 30 | Cooldown in seconds for resending an unconsumed code |
-| `identifier.send_after_response` | false | Defer initial and replacement messages until HTTP termination |
+| `identifier.send_after_response` | true | Create and send initial and replacement codes when Laravel terminates the HTTP request |
 | `code.max_attempts` | 5 | Failed code checks before the next attempt is blocked |
-| `code.max_attempts_per_ip` | 30 | Well-formed code submissions per IP per minute across accounts, including successful submissions |
+| `code.max_attempts_per_ip` | 30 | Failed checks per IP per minute across accounts, including unknown accounts and expired codes |
 | `code.length` | 6 | Number of digits generated and accepted by default |
 | `code.expires_in` | 600 | Code lifetime in seconds |
 | `code.validation` | `null` | Derive `required|array|size:<length>` at request time; explicit rules override this |
 
-Manual requests and automatic replacement of expired codes share account/IP limits and the send cooldown. A blocked resend leaves the stored code unchanged. Consuming a code ends its cooldown. A new login still counts toward request limits. Requests from an already blocked IP do not count toward another account’s limit. Setting `identifier.enable_throttling` to `false` disables request limits and the send cooldown. `code.enable_throttling` controls code-attempt blocking separately.
+Each identifier form submission that passes validation counts toward the IP limit, even during cooldown. Once the IP limit is reached, further requests leave the per-identifier counters unchanged. Size the IP limit for peak sign-ins from shared networks such as offices and schools. Successful verification leaves the IP failure count unchanged.
+
+Manual requests and automatic replacements share the cooldown and account issuance limit. The limit counts stored codes even if delivery later fails. A blocked resend leaves the current code unchanged. Consuming a code ends its cooldown. Automatic replacements only use an IP request slot once the locked account is eligible for a new code. They leave the manual form’s per-identifier counter unchanged and do not emit identifier lockout events.
+
+Setting `identifier.enable_throttling` to `false` disables request limits, the account issuance limit and the cooldown. `code.enable_throttling` controls verification limits separately.
 
 Use a shared cache supporting atomic locks across application instances, and a shared rate-limiter store. Configure trusted proxies correctly so client IPs cannot be spoofed. The send lock expires after 120 seconds. Set notification transport timeouts below that lease. Avoid changing the cache prefix between instances.
 
@@ -102,10 +107,10 @@ Rejected attempts are committed before returning a validation error, including w
 - Add `code.max_attempts_per_ip` to published configuration if you need to change the default of 30. Code-limit events can carry a null user when the IP check stops a request before a lookup.
 - Missing sessions redirect to the identifier form. Update published translations for `session_expired`, `handle_identifier_request.success` and `handle_code_request.error.invalid`.
 - Change the old `code.validation = 'required|array|size:6'` to `null` if validation should follow `code.length`. Existing explicit rules remain authoritative.
-- Merge the new IP-limit and cooldown settings into published configuration. Successful requests count towards request limits. Five configured failed code attempts means exactly five.
+- Merge the new request, issuance and cooldown settings into published configuration. Set `identifier.send_after_response` to `true` to adopt the new default if your published config still sets it to `false`.
 - Republish assets with `php artisan vendor:publish --tag=totp-login-assets --force` after package upgrades. Merge the new local asset references and Alpine component markup into customized published views; do not overwrite those views blindly.
-- Identifier submissions return the same confirmation and code-form redirect for known, unknown and limited accounts. Invalid/expired/limited codes share the `handle_code_request.error.invalid` translation. Internal events still distinguish failures. Avoid account-existence validation rules such as `exists:users,email` if you need neutral responses; custom rules and listeners can reintroduce that signal.
-- Rate-limit cache keys now have a package namespace. Code-attempt limits use the resolved account’s database/table/primary-key identity; only unknown accounts use a hashed session identifier. Request limits use hashed identifiers. Old counters are not migrated and expire naturally.
+- Identifier submissions return the same confirmation and code-form redirect for known, unknown and limited accounts. Timing can still differ, especially with synchronous delivery or custom listeners. Invalid/expired/limited codes share the `handle_code_request.error.invalid` translation. Internal events still distinguish failures. Avoid account-existence validation rules such as `exists:users,email` if you need neutral responses; custom rules and listeners can reintroduce that signal.
+- Rate-limit cache keys now have a package namespace. Code-attempt limits use the resolved account’s database/table/primary-key identity; only unknown accounts use a hashed session identifier. Manual request limits use a hash of the normalized identifier and IP. Issuance limits use the resolved account. Old counters are not migrated and expire naturally.
 - `BaseRequest::getAuthenticatedUser(): ?Model` exposes the resolved model. `authenticate(): void` remains unchanged. Validation now consumes a successful code before the controller logs in; custom controllers must not perform a second reset.
 - No new database columns are needed. The default notification accepts an expiry date with or without an Eloquent datetime cast.
 
@@ -113,7 +118,7 @@ Rejected attempts are committed before returning a validation error, including w
 
 The sign-in process for this repository involves three steps:
 1. Enter the user's email address, phone number, or any other specified identifier, and request an OTP.
-2. If the entered information is valid, an OTP will be sent to the user. You may need to customize the
+2. Check your messages for the latest OTP. A new request during cooldown keeps the existing code. You may need to customize the
 notification channel based on the user model you are using.
 3. Enter the received OTP to log in the user.
 
@@ -388,9 +393,9 @@ will automatically use these custom event classes without any changes to your su
 
 The configured model's connection wraps code lookup, validation and consumption in one transaction. A successful code is expired before the transaction releases its row lock. The controller reuses the validated user. Session regeneration rotates the session ID and CSRF token; it does not erase unrelated session data.
 
-By default, code creation and reset run synchronously. Creation invoked inside an existing transaction is deferred until that transaction commits. Code storage commits before notification delivery. A failed or suppressed synchronous delivery expires only its own code and releases the send reservation, so automatic or manual retry can try again. A newer code written in the meantime is preserved. The built-in HTTP endpoints report synchronous notification errors internally and preserve the neutral response. Direct job calls still throw by default. The synchronous Laravel channel manager must emit `NotificationSent` for at least one channel. Custom dispatchers and queued notifications must handle their own delivery failures.
+By default, Laravel creates and sends initial and replacement codes during HTTP termination. This reduces delivery-related timing differences when the server flushes the response early. Work runs in the same process without durable retries. Keep transport timeouts short and monitor errors. Set `identifier.send_after_response` to `false` for synchronous delivery. Code reset always runs synchronously.
 
-Set `identifier.send_after_response` to `true` to defer HTTP-triggered delivery until Laravel terminates the request. This can reduce mail-related timing differences when the server flushes the response early. Work runs in the same process without durable retries. Keep transport timeouts short and monitor errors.
+Creation invoked inside an existing transaction waits until that transaction commits. Code storage commits before notification delivery. A failed or suppressed synchronous delivery expires only its own code and releases the send reservation, so automatic or manual retry can try again. A newer code written in the meantime is preserved. The built-in HTTP endpoints report synchronous notification errors internally and preserve the neutral response. Direct job calls still throw by default. The synchronous Laravel channel manager must emit `NotificationSent` for at least one channel. Custom dispatchers and queued notifications must handle their own delivery failures.
 
 Neutral responses remove the direct account-existence signal, but are not a constant-time guarantee. Synchronous notification delivery, generating a dummy hash for missing codes, expiry handling and custom listeners can have different durations. Use the internal events for monitoring without exposing those distinctions to clients.
 

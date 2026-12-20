@@ -2,10 +2,12 @@
 
 use Empuxa\TotpLogin\Requests\IdentifierRequest;
 
-it('uses an opaque account key shared across IP addresses and casing', function () {
-    $first = IdentifierRequest::create('/', 'POST', ['email' => 'TEST@example.com'], [], [], ['REMOTE_ADDR' => '192.0.2.1']);
-    $second = IdentifierRequest::create('/', 'POST', ['email' => 'test@example.com'], [], [], ['REMOTE_ADDR' => '192.0.2.2']);
-    expect($first->throttleKey())->toBe($second->throttleKey())
-        ->toStartWith('totp-login:request-account:')
-        ->not->toContain('example.com');
+it('scopes the opaque request key to the normalized identifier and IP', function () {
+    $request = fn ($email, $ip) => IdentifierRequest::create('/', 'POST', ['email' => $email], [], [], ['REMOTE_ADDR' => $ip]);
+
+    expect($request('TEST@example.com', '192.0.2.1')->throttleKey())
+        ->toBe($request('test@example.com', '192.0.2.1')->throttleKey())
+        ->not->toBe($request('test@example.com', '192.0.2.2')->throttleKey())
+        ->not->toBe($request('other@example.com', '192.0.2.1')->throttleKey())
+        ->not->toContain('example.com', '192.0.2.1');
 });

@@ -68,35 +68,32 @@ return [
     ],
 
     'identifier'   => [
-        /**
-         * The maximum number of attempts allowed per minute for identifying a user.
-         * After exceeding this limit, the user is blocked for 60 seconds.
-         * Refer to Laravel's RateLimiter for more details.
-         * Default: 5
-         */
-        'max_attempts'        => 5,
+        // Manual requests per normalized identifier and IP per minute.
+        'max_attempts'          => 5,
 
-        // Shared across identifiers requested from the same IP.
-        'max_attempts_per_ip' => 20,
+        // Manual requests and eligible automatic replacements across accounts per IP per minute.
+        'max_attempts_per_ip'   => 60,
+
+        // Codes issued per account per minute across all IPs, including replacements.
+        'max_sends_per_account' => 10,
 
         // Delay resends until the cooldown expires or the code is consumed.
-        'resend_cooldown'     => 30,
+        'resend_cooldown'       => 30,
 
         /**
          * Validation rules for the identifier, typically an email.
          * Default: 'required|string|email'
          */
-        'validation'          => 'required|string|email',
+        'validation'            => 'required|string|email',
 
         // Defer both initial and replacement messages until HTTP termination.
-        'send_after_response' => false,
+        'send_after_response'   => true,
 
         /**
-         * Whether to enable throttling for the identifier request.
-         * This blocks the user for 60 seconds after exceeding `max_attempts` within a minute.
+         * Enable request limits, the per-account issuance limit and the resend cooldown.
          * Default: true
          */
-        'enable_throttling'   => true,
+        'enable_throttling'     => true,
     ],
 
     'code'         => [
@@ -122,7 +119,7 @@ return [
          */
         'max_attempts'        => 5,
 
-        // All well-formed code requests per IP per minute, across accounts.
+        // Failed code checks per IP per minute across accounts, including expired codes.
         'max_attempts_per_ip' => 30,
 
         /**

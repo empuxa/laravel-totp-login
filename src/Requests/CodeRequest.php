@@ -14,6 +14,7 @@ use Empuxa\TotpLogin\Exceptions\MissingSessionInformation as MissingSessionInfor
 use Empuxa\TotpLogin\Jobs\CreateAndSendLoginCode;
 use Empuxa\TotpLogin\Jobs\ResetLoginCode;
 use Empuxa\TotpLogin\Support\LoginCodeHash;
+use Empuxa\TotpLogin\Support\LoginCodeLimits;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Database\Eloquent\Model;
@@ -76,10 +77,11 @@ class CodeRequest extends BaseRequest
             throw new MissingCodeException;
         }
 
-        // Count requests across accounts before doing a lookup or expensive hash work.
+        // Check the IP before doing expensive work. Only failed checks consume the budget.
+        $ipKey = null;
         if (config('totp-login.code.enable_throttling', true) !== false) {
-            $ipKey = 'totp-login:code-ip:' . hash('sha256', (string) $this->ip());
-            if (RateLimiter::hit($ipKey) > config('totp-login.code.max_attempts_per_ip', 30)) {
+            $ipKey = 'totp-login:code-ip-failures:' . hash('sha256', (string) $this->ip());
+            if (RateLimiter::tooManyAttempts($ipKey, config('totp-login.code.max_attempts_per_ip', 30))) {
                 $this->rejectRateLimitedCode($ipKey);
             }
         }
@@ -107,6 +109,10 @@ class CodeRequest extends BaseRequest
 
             return false;
         });
+
+        if ($result !== false && $ipKey !== null) {
+            RateLimiter::hit($ipKey);
+        }
 
         if ($result instanceof ValidationException) {
             throw $result;
@@ -177,16 +183,7 @@ class CodeRequest extends BaseRequest
         $event = config('totp-login.events.code_expired', CodeExpired::class);
         event(new $event($this->user, $this));
 
-        $identifierRequest = IdentifierRequest::create('/', 'POST', [
-            config('totp-login.columns.identifier') => $this->user->{config('totp-login.columns.identifier')},
-        ], [], [], ['REMOTE_ADDR' => $this->ip()]);
-
-        try {
-            $identifierRequest->ensureIsNotRateLimited();
-            CreateAndSendLoginCode::forRequest($this->user, (string) $this->ip(), true);
-        } catch (ValidationException) {
-            // Keep the expired-code response neutral when resend is limited.
-        }
+        CreateAndSendLoginCode::forRequest($this->user, (string) $this->ip(), true);
 
         throw ValidationException::withMessages([
             'code' => __('totp-login::controller.handle_code_request.error.invalid'),
@@ -243,15 +240,7 @@ class CodeRequest extends BaseRequest
     public function throttleKey(): string
     {
         if ($this->user !== null) {
-            $connection = $this->user->getConnection();
-            $identity = json_encode([
-                $connection->getName(),
-                $connection->getDatabaseName(),
-                $connection->getTablePrefix() . $this->user->getTable(),
-                (string) $this->user->getKey(),
-            ], JSON_THROW_ON_ERROR);
-
-            return 'totp-login:code:account:' . hash('sha256', $identity);
+            return 'totp-login:code:account:' . LoginCodeLimits::accountKey($this->user);
         }
 
         return 'totp-login:code:identifier:' . hash('sha256', Str::lower(

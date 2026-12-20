@@ -9,7 +9,9 @@ All notable changes to `laravel-totp-login` will be documented in this file.
 - Support Laravel 12.77+ with PHP 8.2–8.5 and Laravel 13.46+ with PHP 8.3–8.6. Drop Laravel 9–11.
 - Remove superpin identifier exceptions. Only local and testing environments can enable a superpin.
 - Use neutral login responses even on synchronous delivery errors. Redirect missing sessions to the identifier form.
-- Count successful requests, share resend limits and cooldowns, and apply a separate verification limit per IP.
+- Defer HTTP code creation and delivery until request termination by default. Published settings still apply. Neutral responses can differ in timing, especially with synchronous delivery.
+- Limit manual requests to five per identifier and IP per minute. Allow 60 requests per IP and ten issued codes per account per minute by default. Successful code checks leave the IP failure count unchanged.
+- Skip replacement charges during cooldown or when a fresh code already exists. Automatic replacements share the account issuance limit and IP ceiling without firing identifier lockout events.
 - Replace CDN dependencies with local Alpine and Tailwind assets. Publish the new assets and merge custom templates and translations. See [the upgrade instructions](README.md#upgrading-from-7x).
 
 ### Security and verification

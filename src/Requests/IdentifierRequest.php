@@ -6,6 +6,7 @@ use Empuxa\TotpLogin\Events\IdentifierRateLimitContinued;
 use Empuxa\TotpLogin\Events\IdentifierRateLimitExceeded;
 use Empuxa\TotpLogin\Events\InvalidIdentifierFormat;
 use Empuxa\TotpLogin\Events\UserNotFound;
+use Empuxa\TotpLogin\Support\LoginCodeLimits;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Support\Facades\RateLimiter;
@@ -64,8 +65,8 @@ class IdentifierRequest extends BaseRequest
             return;
         }
 
-        $key = 'totp-login:request-ip:' . hash('sha256', (string) $this->ip());
-        if (RateLimiter::hit($key) <= config('totp-login.identifier.max_attempts_per_ip', 20)) {
+        $key = LoginCodeLimits::reserveRequest((string) $this->ip());
+        if ($key === null) {
             $key = $this->throttleKey();
             if (RateLimiter::hit($key) <= config('totp-login.identifier.max_attempts')) {
                 return;
@@ -115,6 +116,8 @@ class IdentifierRequest extends BaseRequest
 
     public function throttleKey(): string
     {
-        return 'totp-login:request-account:' . hash('sha256', Str::lower($this->input(config('totp-login.columns.identifier'))));
+        $identifier = Str::lower($this->input(config('totp-login.columns.identifier')));
+
+        return 'totp-login:request-client:' . hash('sha256', $identifier . "\0" . $this->ip());
     }
 }
