@@ -64,14 +64,19 @@ class CreateAndSendLoginCode
     {
         $connection = $this->user->getConnection();
 
-        // Defer the entire operation when the caller owns a transaction. A rollback
-        // must not send a message.
+        // Laravel may invoke afterCommit immediately inside a test transaction.
+        // Continue with issuance directly so the callback cannot register itself again.
         if ($connection->transactionLevel() > 0) {
-            $connection->afterCommit(fn () => $this->handle());
+            $connection->afterCommit($this->sendAfterCommit(...));
 
             return;
         }
 
+        $this->sendAfterCommit();
+    }
+
+    private function sendAfterCommit(): void
+    {
         $key = 'totp-login:send:' . hash('sha256', Str::lower($this->identifier));
         $throttled = config('totp-login.identifier.enable_throttling', true) !== false;
         $lock = $throttled ? Cache::lock($key . ':lock', 120) : null;

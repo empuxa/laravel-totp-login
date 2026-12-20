@@ -3,6 +3,7 @@
 namespace Empuxa\TotpLogin;
 
 use Empuxa\TotpLogin\Support\LoginCodeDelivery;
+use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Notifications\Events\NotificationSent;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -13,6 +14,7 @@ class TotpLoginServiceProvider extends PackageServiceProvider
     {
         $this->app->singleton(LoginCodeDelivery::class);
         $this->app['events']->listen(NotificationSent::class, [LoginCodeDelivery::class, 'record']);
+        $this->app['events']->listen(MessageSent::class, [LoginCodeDelivery::class, 'recordMail']);
     }
 
     public function configurePackage(Package $package): void
