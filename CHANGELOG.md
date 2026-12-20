@@ -18,7 +18,11 @@ All notable changes to `laravel-totp-login` will be documented in this file.
 - Reject blocked IPs before counting account requests and allow a fresh code after logout within the request limits.
 - Add PHP 8.6, PHPStan, dependency audits, real concurrent database checks, browser coverage and an upgrade test from v7.1.0.
 
-## 7.2.0 (unreleased)
+## v7.2.1 - 2026-12-20
+
+- Restore explicit `superpin.bypassing_identifiers` exceptions in production. Existing entries work again when the superpin is configured. Review the list before deploying.
+
+## v7.2.0 - 2026-12-20
 
 - Disable the superpin in production even for accounts on the exception list.
 - Support fake mailers, Laravel 9 mail receipts and Laravel's test transactions. Real rollbacks still suppress delivery.
