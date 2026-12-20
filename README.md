@@ -21,7 +21,7 @@ For instance, users who signed up with only a phone number can still enjoy the b
 - Support for users without passwords or email addresses
 - Built-in security protections:
   - Rate limiting with progressive event tracking
-  - Timing attack prevention in code validation
+  - Hash verification before code or superpin acceptance
   - Race condition prevention with database locking
   - Session fixation protection
 
@@ -150,12 +150,29 @@ the superpin or the actual code sent to the user for login.
 TOTP_LOGIN_SUPERPIN=123456
 ```
 
-**Important**: Superpins are automatically disabled in production environments and only work in 
-environments specified in your config (default: `local`, `testing`). 
-You can also specify individual user identifiers that can bypass environment restrictions for staging/demo 
-purposes.
+Starting with 7.2.0, the superpin is disabled in `production` and `prod` (case-insensitive), including
+for accounts on the exception list. Leave the pin unset and the list empty on production
+systems. On 7.1 and earlier, an exception can still enable the superpin in production.
 
-See `config/totp-login.php` for more superpin configuration options.
+### Upgrading to 7.2.0
+
+Codes issued before 7.2.0 no longer work. Ask users to request a new code. New codes
+are bound to the stored identifier and the application key. Deploy all instances together
+with the same key and restart long-running workers. Clear or rebuild cached routes to
+enable protection against flashing codes to the session.
+
+Set `identifier.send_after_response` to `true` to defer initial and replacement messages until
+Laravel terminates the HTTP request. This can reduce mail-related timing differences when
+the server flushes the response early. The default is synchronous. Deferred work runs in the
+same process without durable retries. Keep transport timeouts short and monitor errors.
+Laravel's synchronous notification channels must emit `NotificationSent`. Custom dispatchers
+and queued notifications must handle their own delivery failures.
+
+No schema changes are required. Successful verification now consumes the code inside the
+model transaction. Custom controllers should remove any later reset. The configured number
+of incorrect codes is allowed before blocking the next attempt. Use a shared rate limiter.
+Applications that roll back an outer request transaction should put the limiter on a separate
+connection or Redis. A replacement is stored before the synchronous notification is sent.
 
 ### Customizing the Views
 
@@ -373,3 +390,8 @@ Please review [our security policy](../../security/policy) on how to report secu
 ## License
 
 The MIT License (MIT). Please see [License File](LICENSE.md) for more information.
+
+### Development tooling
+
+Run `composer test` for the test suite. Run `composer pint` on PHP 8.3+.
+The formatter has its own Composer project so tests can still run on PHP 8.2.

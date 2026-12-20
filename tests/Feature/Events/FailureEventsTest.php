@@ -247,7 +247,7 @@ describe('Code Phase Failure Events', function () {
         ];
 
         // Make max attempts with wrong code
-        for ($i = 0; $i < config('totp-login.code.max_attempts'); $i++) {
+        for ($i = 0; $i <= config('totp-login.code.max_attempts'); $i++) {
             $this
                 ->withSession($session)
                 ->post(route('totp-login.code.handle'), [
@@ -273,7 +273,7 @@ describe('Code Phase Failure Events', function () {
         ];
 
         // Make max attempts with wrong code
-        for ($i = 0; $i < config('totp-login.code.max_attempts'); $i++) {
+        for ($i = 0; $i <= config('totp-login.code.max_attempts'); $i++) {
             $this
                 ->withSession($session)
                 ->post(route('totp-login.code.handle'), [
@@ -303,7 +303,7 @@ describe('Code Phase Failure Events', function () {
         ];
 
         // Hit rate limit first
-        for ($i = 0; $i < config('totp-login.code.max_attempts'); $i++) {
+        for ($i = 0; $i <= config('totp-login.code.max_attempts'); $i++) {
             $this
                 ->withSession($session)
                 ->post(route('totp-login.code.handle'), [

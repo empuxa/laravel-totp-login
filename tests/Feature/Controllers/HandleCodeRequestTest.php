@@ -3,7 +3,6 @@
 use Empuxa\TotpLogin\Notifications\LoginCode;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -104,9 +103,8 @@ function loginWithCode(array $code): void
 
     $user = createUser([
         config('totp-login.columns.identifier')       => $formattedCode . '@example.com',
-        config('totp-login.columns.code')             => Hash::make($formattedCode),
         config('totp-login.columns.code_valid_until') => now()->addMinutes(10),
-    ]);
+    ], $formattedCode);
 
     $response = test()
         ->withSession([
@@ -260,3 +258,24 @@ it('can log in with superpin on wrong environment with bypassing identifier', fu
 
     Notification::assertNothingSent();
 });
+
+it('rejects production superpin exceptions and accepts the issued code', function (string $environment) {
+    $user = createUser();
+    config([
+        'totp-login.superpin.pin'                   => '333333',
+        'totp-login.superpin.environments'          => [$environment],
+        'totp-login.superpin.bypassing_identifiers' => [$user->email],
+    ]);
+    $this->withSession(['email' => $user->email]);
+    $this->withHeader('X-CSRF-TOKEN', session()->token());
+    $originalEnvironment = $this->app['env'];
+    $this->app['env'] = $environment;
+    try {
+        $this->post(route('totp-login.code.handle'), ['code' => str_split('333333')])->assertSessionHasErrors('code');
+        $this->assertGuest();
+        $this->post(route('totp-login.code.handle'), ['code' => str_split('123456')])->assertSessionHasNoErrors();
+        $this->assertAuthenticatedAs($user);
+    } finally {
+        $this->app['env'] = $originalEnvironment;
+    }
+})->with(['production', 'prod', 'Production']);

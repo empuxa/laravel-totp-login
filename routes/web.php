@@ -4,6 +4,7 @@ use Empuxa\TotpLogin\Controllers\HandleCodeRequest;
 use Empuxa\TotpLogin\Controllers\HandleIdentifierRequest;
 use Empuxa\TotpLogin\Controllers\ShowCodeForm;
 use Empuxa\TotpLogin\Controllers\ShowIdentifierForm;
+use Empuxa\TotpLogin\Middleware\ForgetLoginCode;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(config('totp-login.route.middleware'))
@@ -13,5 +14,5 @@ Route::middleware(config('totp-login.route.middleware'))
         Route::post('/', HandleIdentifierRequest::class)->name('totp-login.identifier.handle');
 
         Route::get('/code', ShowCodeForm::class)->name('totp-login.code.form');
-        Route::post('/code', HandleCodeRequest::class)->name('totp-login.code.handle');
+        Route::post('/code', HandleCodeRequest::class)->middleware(ForgetLoginCode::class)->name('totp-login.code.handle');
     });

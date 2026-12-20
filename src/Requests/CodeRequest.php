@@ -12,9 +12,11 @@ use Empuxa\TotpLogin\Events\MissingSessionInformation;
 use Empuxa\TotpLogin\Exceptions\MissingCode as MissingCodeException;
 use Empuxa\TotpLogin\Exceptions\MissingSessionInformation as MissingSessionInformationException;
 use Empuxa\TotpLogin\Jobs\CreateAndSendLoginCode;
+use Empuxa\TotpLogin\Jobs\ResetLoginCode;
+use Empuxa\TotpLogin\Support\LoginCodeHash;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\Validator;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -24,7 +26,7 @@ use Illuminate\Validation\ValidationException;
 class CodeRequest extends BaseRequest
 {
     /**
-     * @var \Illuminate\Database\Eloquent\Model
+     * @var Model|null
      */
     public $user;
 
@@ -44,7 +46,7 @@ class CodeRequest extends BaseRequest
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     protected function failedValidation(Validator $validator): void
     {
@@ -55,7 +57,7 @@ class CodeRequest extends BaseRequest
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      * @throws \Throwable
      */
     public function authenticate(): void
@@ -74,24 +76,37 @@ class CodeRequest extends BaseRequest
             throw new MissingCodeException;
         }
 
-        // RACE CONDITION PREVENTION:
-        // Use database transaction with pessimistic row locking for atomic code validation.
-        // Without this, two concurrent requests could both validate the same code successfully.
-        // The transaction + lockForUpdate() ensures only ONE request can validate at a time.
-        DB::transaction(function (): void {
-            // Acquire row-level lock on user record - held until transaction commits/rolls back.
-            // The lock=true parameter enables database row locking, which is critical for preventing
-            // race conditions where two simultaneous requests could validate the same code.
+        // Validate and consume under the same row lock on the model's connection.
+        $connection = (new (config('totp-login.model')))->getConnection();
+        $result = $connection->transaction(function (): bool|ValidationException {
             $this->user = $this->getUserModel(session(config('totp-login.columns.identifier')), true);
 
-            if (is_null($this->user)) {
-                return;
+            $this->ensureIsNotRateLimited();
+
+            if ($this->user !== null && now() >= $this->user->{config('totp-login.columns.code_valid_until')}) {
+                return true;
             }
 
-            $this->ensureIsNotRateLimited();
-            $this->ensureCodeIsNotExpired();
-            $this->validateCode();
+            try {
+                $this->validateCode();
+            } catch (ValidationException $failure) {
+                // Commit the failed attempt before throwing. The database cache
+                // may use the same connection as the locked user row.
+                return $failure;
+            }
+
+            ResetLoginCode::dispatchSync($this->user);
+
+            return false;
         });
+
+        if ($result instanceof ValidationException) {
+            throw $result;
+        }
+
+        if ($result) {
+            $this->ensureCodeIsNotExpired();
+        }
 
         RateLimiter::clear($this->throttleKey());
 
@@ -108,7 +123,7 @@ class CodeRequest extends BaseRequest
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     public function ensureIsNotRateLimited(): void
     {
@@ -116,14 +131,13 @@ class CodeRequest extends BaseRequest
             return;
         }
 
-        if (! RateLimiter::tooManyAttempts($this->throttleKey(), config('totp-login.code.max_attempts') - 1)) {
+        if (! RateLimiter::tooManyAttempts($this->throttleKey(), config('totp-login.code.max_attempts'))) {
             return;
         }
 
         $sessionKey = 'rate_limited_code_' . $this->throttleKey();
 
-        // Check if this is the first time hitting the rate limit or a continued attempt
-        if (! session()->has($sessionKey)) {
+        if ($this->firstLockout($sessionKey, $this->throttleKey())) {
             // First time hitting rate limit - fire CodeRateLimitExceeded event
             $event = config('totp-login.events.code_rate_limit_exceeded', CodeRateLimitExceeded::class);
             event(new $event($this->user, $this));
@@ -131,9 +145,6 @@ class CodeRequest extends BaseRequest
             // Also fire the general Laravel Lockout event
             $lockoutEvent = config('totp-login.events.lockout', Lockout::class);
             event(new $lockoutEvent($this));
-
-            // Mark that rate limit has been hit
-            session()->put($sessionKey, now()->timestamp);
         } else {
             // Continued attempts after rate limit - fire CodeRateLimitContinued event
             $event = config('totp-login.events.code_rate_limit_continued', CodeRateLimitContinued::class);
@@ -151,7 +162,7 @@ class CodeRequest extends BaseRequest
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     public function ensureCodeIsNotExpired(): void
     {
@@ -165,7 +176,7 @@ class CodeRequest extends BaseRequest
         // Send a new PIN for better UX.
         // SECURITY NOTE: This convenience feature could be abused for spam. Consider adding
         // additional rate limiting if you notice abuse patterns in your logs.
-        CreateAndSendLoginCode::dispatch($this->user, $this->ip());
+        CreateAndSendLoginCode::forRequest($this->user, (string) $this->ip(), true);
 
         throw ValidationException::withMessages([
             'code' => __('totp-login::controller.handle_code_request.error.expired'),
@@ -175,69 +186,62 @@ class CodeRequest extends BaseRequest
     /**
      * Checks if the superpin feature is allowed in the current environment.
      * Superpin provides a universal code for testing/development that bypasses normal validation.
-     * SECURITY: Automatically disabled in production environments.
+     * The identifier exception below is evaluated separately in v7.
      */
     public static function runsOnAllowedEnvironment(?string $environment = null): bool
     {
         return filled($environment)
-               && $environment !== 'production'
+               && ! self::isProductionEnvironment($environment)
                && in_array($environment, config('totp-login.superpin.environments', ['local', 'testing']), true);
     }
 
+    private static function isProductionEnvironment(string $environment): bool
+    {
+        return in_array(strtolower(trim($environment)), ['production', 'prod'], true);
+    }
+
     /**
-     * Checks if a specific identifier (email/phone) is allowed to bypass environment restrictions.
+     * Identifier exceptions apply only outside production.
      * Useful for allowing specific test accounts to use superpin even in staging environments.
      * Configure via 'totp-login.superpin.bypassing_identifiers' config array.
      */
     public static function bypassesRestrictions(?string $identifier = null): bool
     {
-        return filled($identifier)
+        return ! self::isProductionEnvironment(app()->environment())
+               && filled($identifier)
                && in_array($identifier, config('totp-login.superpin.bypassing_identifiers', []), true);
     }
 
     /**
-     * TIMING ATTACK PREVENTION:
-     * This method ALWAYS performs a bcrypt hash check to prevent timing-based attacks.
+     * Verify the hash before considering a superpin. A missing stored hash uses
+     * a dummy with the configured algorithm. This is not a constant-time response
+     * guarantee: missing hashes, expiry handling and notification delivery differ.
      *
-     * Without this protection, an attacker could:
-     * - Detect when code is null (fast path = no hash check)
-     * - Detect when superpin is used (fast path = early return)
-     * - Distinguish between correct/incorrect codes based on execution time
-     *
-     * How we mitigate:
-     * 1. Hash::check() is ALWAYS called, even if code is null (uses dummy hash)
-     * 2. Superpin check happens AFTER the hash check, not before
-     * 3. All validation paths execute the expensive bcrypt operation (~100-200ms)
-     * 4. Response times are consistent regardless of the validation outcome
-     *
-     * This makes timing-based attacks impractical, as all code paths take similar time.
-     *
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     public function validateCode(): void
     {
+        $this->formattedCode = '';
         $this->formatCode();
 
-        // TIMING ATTACK PREVENTION: Always perform hash check
-        // Even if code is null, we use a dummy bcrypt hash to maintain consistent timing
-        // This ensures all validation paths execute similar cryptographic operations
+        $storedHash = $this->user?->{config('totp-login.columns.code')};
+
+        // A dummy must use the configured algorithm; bcrypt hashes are rejected
+        // by Laravel's Argon drivers. Missing hashes never authenticate a user.
         $hashCheckResult = Hash::check(
-            $this->formattedCode,
-            $this->user->{config('totp-login.columns.code')}
-                // dummy hash
-                ?? '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi'
+            LoginCodeHash::input((string) $this->user?->{config('totp-login.columns.identifier')}, $this->formattedCode),
+            $storedHash ?? Hash::make(Str::random(32)),
         );
 
-        // Check superpin AFTER hash check to maintain consistent timing
-        // This prevents early returns that would create measurable timing differences
-        $codeMatchesSuperPin = $this->formattedCode === (string) config('totp-login.superpin.pin', false);
-        $superPinAllowed = $codeMatchesSuperPin && (
-            self::runsOnAllowedEnvironment(app()->environment()) ||
-            self::bypassesRestrictions($this->user->{config('totp-login.columns.identifier')})
-        );
+        // Keep hash verification before the superpin decision.
+        $pin = (string) config('totp-login.superpin.pin', false);
+        $superPinAllowed = $pin !== ''
+            && hash_equals($pin, $this->formattedCode)
+            && (self::runsOnAllowedEnvironment(app()->environment())
+                || self::bypassesRestrictions($this->user?->{config('totp-login.columns.identifier')}));
 
         // Validation succeeds if either hash matches or superpin is valid
-        if ($hashCheckResult || $superPinAllowed) {
+        if ($this->user !== null && (($storedHash !== null && $hashCheckResult) || $superPinAllowed)) {
             return;
         }
 
@@ -263,6 +267,6 @@ class CodeRequest extends BaseRequest
     {
         // Throttle key uses only the identifier (no IP) since the user is already identified.
         // This prevents legitimate users from being locked out if their IP changes.
-        return Str::lower($this->user->{config('totp-login.columns.identifier')});
+        return Str::lower($this->user?->{config('totp-login.columns.identifier')} ?? session(config('totp-login.columns.identifier')));
     }
 }

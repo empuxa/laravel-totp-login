@@ -14,6 +14,8 @@ use Illuminate\Validation\ValidationException;
 
 class IdentifierRequest extends BaseRequest
 {
+    public $user;
+
     /**
      * @return array<int|string, mixed>
      */
@@ -25,7 +27,7 @@ class IdentifierRequest extends BaseRequest
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     protected function failedValidation(Validator $validator): void
     {
@@ -36,7 +38,7 @@ class IdentifierRequest extends BaseRequest
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     public function authenticate(): void
     {
@@ -52,7 +54,7 @@ class IdentifierRequest extends BaseRequest
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     public function ensureIsNotRateLimited(): void
     {
@@ -66,8 +68,7 @@ class IdentifierRequest extends BaseRequest
 
         $sessionKey = 'rate_limited_identifier_' . $this->throttleKey();
 
-        // Check if this is the first time hitting the rate limit or a continued attempt
-        if (! session()->has($sessionKey)) {
+        if ($this->firstLockout($sessionKey, $this->throttleKey())) {
             // First time hitting rate limit - fire IdentifierRateLimitExceeded event
             $event = config('totp-login.events.identifier_rate_limit_exceeded', IdentifierRateLimitExceeded::class);
             event(new $event(null, $this));
@@ -75,9 +76,6 @@ class IdentifierRequest extends BaseRequest
             // Also fire the general Laravel Lockout event
             $lockoutEvent = config('totp-login.events.lockout', Lockout::class);
             event(new $lockoutEvent($this));
-
-            // Mark that rate limit has been hit
-            session()->put($sessionKey, now()->timestamp);
         } else {
             // Continued attempts after rate limit - fire IdentifierRateLimitContinued event
             $event = config('totp-login.events.identifier_rate_limit_continued', IdentifierRateLimitContinued::class);
@@ -95,11 +93,12 @@ class IdentifierRequest extends BaseRequest
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException
      */
     public function checkIfUserExists(): void
     {
-        if (! is_null($this->getUserModel())) {
+        $this->user = $this->getUserModel();
+        if (! is_null($this->user)) {
             return;
         }
 

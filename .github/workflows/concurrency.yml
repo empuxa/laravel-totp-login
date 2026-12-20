@@ -1,0 +1,45 @@
+name: Concurrent login
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: otp_test
+          MYSQL_USER: otp
+          MYSQL_PASSWORD: otp_ci
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        ports: ['3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: otp_test
+          POSTGRES_USER: otp
+          POSTGRES_PASSWORD: otp_ci
+        ports: ['5432']
+        options: >-
+          --health-cmd="pg_isready -U otp -d otp_test"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, pdo_pgsql
+          coverage: none
+      - run: composer install --prefer-dist --no-interaction
+      - run: php tests/integration/concurrent.php mysql
+        env:
+          OTP_DB_PORT: ${{ job.services.mysql.ports['3306'] }}
+      - run: php tests/integration/concurrent.php pgsql
+        env:
+          OTP_DB_PORT: ${{ job.services.postgres.ports['5432'] }}
