@@ -2,7 +2,7 @@
 
 All notable changes to `laravel-totp-login` will be documented in this file.
 
-## 7.2.0 (unreleased)
+## v7.2.0 - 2026-12-20
 
 - Disable the superpin in production even for accounts on the exception list.
 - Support fake mailers, Laravel 9 mail receipts and Laravel's test transactions. Real rollbacks still suppress delivery.
