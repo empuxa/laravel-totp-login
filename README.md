@@ -150,20 +150,6 @@ expiry and rate limits before accepting either code.
 TOTP_LOGIN_SUPERPIN=123456
 ```
 
-### Upgrading to 7.2.1
-
-Version 7.2.1 restores the account exceptions that 7.2.0 disabled in production.
-Existing entries in `superpin.bypassing_identifiers` take effect again when the pin
-is configured. Review the list before deploying.
-
-In `production` and `prod`, only accounts whose stored identifier exactly matches
-an entry can use the superpin. Matching is case-sensitive and wildcards are ignored.
-Adding production to `superpin.environments` alone never enables it for all accounts.
-
-For app review, use a dedicated account with limited permissions and no real customer
-data. Anyone with the shared pin and a listed identifier can sign in as that account.
-Remove the entry when the review ends.
-
 ### Upgrading to 7.2.0
 
 Codes issued before 7.2.0 no longer work. Ask users to request a new code. New codes
