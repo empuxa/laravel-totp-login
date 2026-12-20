@@ -151,8 +151,8 @@ return [
         'environments'          => ['local', 'testing'],
 
         /**
-         * Specific user identifiers that can bypass the environment check for the superpin.
-         * Useful for testing in production or providing vendor access with test accounts.
+         * Specific test accounts may bypass the environment list outside production.
+         * Production always rejects the superpin, including for listed accounts.
          * Default: []
          */
         'bypassing_identifiers' => [],

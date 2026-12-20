@@ -150,8 +150,9 @@ the superpin or the actual code sent to the user for login.
 TOTP_LOGIN_SUPERPIN=123456
 ```
 
-**Production warning** — In the v7 line, configured bypassing identifiers can still enable
-the superpin in production. Leave the pin unset and the identifier list empty on production systems.
+Starting with 7.2.0, the superpin is disabled in `production` and `prod` (case-insensitive), including
+for accounts on the exception list. Leave the pin unset and the list empty on production
+systems. On 7.1 and earlier, an exception can still enable the superpin in production.
 
 ### Upgrading to 7.2.0
 

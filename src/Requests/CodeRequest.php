@@ -191,18 +191,24 @@ class CodeRequest extends BaseRequest
     public static function runsOnAllowedEnvironment(?string $environment = null): bool
     {
         return filled($environment)
-               && $environment !== 'production'
+               && ! self::isProductionEnvironment($environment)
                && in_array($environment, config('totp-login.superpin.environments', ['local', 'testing']), true);
     }
 
+    private static function isProductionEnvironment(string $environment): bool
+    {
+        return in_array(strtolower(trim($environment)), ['production', 'prod'], true);
+    }
+
     /**
-     * Checks if a specific identifier (email/phone) is allowed to bypass environment restrictions.
+     * Identifier exceptions apply only outside production.
      * Useful for allowing specific test accounts to use superpin even in staging environments.
      * Configure via 'totp-login.superpin.bypassing_identifiers' config array.
      */
     public static function bypassesRestrictions(?string $identifier = null): bool
     {
-        return filled($identifier)
+        return ! self::isProductionEnvironment(app()->environment())
+               && filled($identifier)
                && in_array($identifier, config('totp-login.superpin.bypassing_identifiers', []), true);
     }
 
@@ -228,11 +234,11 @@ class CodeRequest extends BaseRequest
         );
 
         // Keep hash verification before the superpin decision.
-        $codeMatchesSuperPin = $this->formattedCode === (string) config('totp-login.superpin.pin', false);
-        $superPinAllowed = $codeMatchesSuperPin && (
-            self::runsOnAllowedEnvironment(app()->environment()) ||
-            self::bypassesRestrictions($this->user?->{config('totp-login.columns.identifier')})
-        );
+        $pin = (string) config('totp-login.superpin.pin', false);
+        $superPinAllowed = $pin !== ''
+            && hash_equals($pin, $this->formattedCode)
+            && (self::runsOnAllowedEnvironment(app()->environment())
+                || self::bypassesRestrictions($this->user?->{config('totp-login.columns.identifier')}));
 
         // Validation succeeds if either hash matches or superpin is valid
         if ($this->user !== null && (($storedHash !== null && $hashCheckResult) || $superPinAllowed)) {
