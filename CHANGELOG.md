@@ -2,7 +2,7 @@
 
 All notable changes to `laravel-totp-login` will be documented in this file.
 
-## 7.2.1 (unreleased)
+## v7.2.1 - 2026-12-20
 
 - Restore explicit `superpin.bypassing_identifiers` exceptions in production. Existing entries work again when the superpin is configured. Review the list before deploying.
 
