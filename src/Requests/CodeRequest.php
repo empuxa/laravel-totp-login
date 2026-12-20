@@ -201,14 +201,12 @@ class CodeRequest extends BaseRequest
     }
 
     /**
-     * Identifier exceptions apply only outside production.
-     * Useful for allowing specific test accounts to use superpin even in staging environments.
-     * Configure via 'totp-login.superpin.bypassing_identifiers' config array.
+     * An exact match on the stored identifier overrides the environment restriction,
+     * including in production. The configured superpin must still match.
      */
     public static function bypassesRestrictions(?string $identifier = null): bool
     {
-        return ! self::isProductionEnvironment(app()->environment())
-               && filled($identifier)
+        return filled($identifier)
                && in_array($identifier, config('totp-login.superpin.bypassing_identifiers', []), true);
     }
 

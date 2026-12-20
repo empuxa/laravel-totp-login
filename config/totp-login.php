@@ -144,15 +144,15 @@ return [
         'pin'                   => env('TOTP_LOGIN_SUPERPIN', false),
 
         /**
-         * Environments where the superpin feature is allowed.
-         * Note: The production environment is never permitted.
+         * Environments where all eligible accounts may use the superpin.
+         * Production and prod always require an explicit account exception.
          * Default: ['local', 'testing']
          */
         'environments'          => ['local', 'testing'],
 
         /**
-         * Specific test accounts may bypass the environment list outside production.
-         * Production always rejects the superpin, including for listed accounts.
+         * Exact stored identifiers of dedicated demo or review accounts that may
+         * use the configured superpin in any environment, including production.
          * Default: []
          */
         'bypassing_identifiers' => [],

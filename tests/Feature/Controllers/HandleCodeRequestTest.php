@@ -259,23 +259,36 @@ it('can log in with superpin on wrong environment with bypassing identifier', fu
     Notification::assertNothingSent();
 });
 
-it('rejects production superpin exceptions and accepts the issued code', function (string $environment) {
-    $user = createUser();
+it('limits production superpin access to explicit account exceptions', function (string $environment, array $identifiers, bool $allowed) {
+    $user = createUser(['email' => 'review@example.com']);
     config([
         'totp-login.superpin.pin'                   => '333333',
-        'totp-login.superpin.environments'          => [$environment],
-        'totp-login.superpin.bypassing_identifiers' => [$user->email],
+        'totp-login.superpin.environments'          => $allowed ? ['local', 'testing'] : [$environment],
+        'totp-login.superpin.bypassing_identifiers' => $identifiers,
     ]);
     $this->withSession(['email' => $user->email]);
     $this->withHeader('X-CSRF-TOKEN', session()->token());
     $originalEnvironment = $this->app['env'];
     $this->app['env'] = $environment;
     try {
-        $this->post(route('totp-login.code.handle'), ['code' => str_split('333333')])->assertSessionHasErrors('code');
-        $this->assertGuest();
-        $this->post(route('totp-login.code.handle'), ['code' => str_split('123456')])->assertSessionHasNoErrors();
+        $response = $this->post(route('totp-login.code.handle'), ['code' => str_split('333333')]);
+        if ($allowed) {
+            $response->assertSessionHasNoErrors();
+        } else {
+            $response->assertSessionHasErrors('code');
+            $this->assertGuest();
+            $this->post(route('totp-login.code.handle'), ['code' => str_split('123456')])->assertSessionHasNoErrors();
+        }
         $this->assertAuthenticatedAs($user);
+        expect(now()->greaterThan($user->fresh()->login_totp_code_valid_until))->toBeTrue();
     } finally {
         $this->app['env'] = $originalEnvironment;
     }
-})->with(['production', 'prod', 'Production']);
+})->with([
+    'explicit exception'         => ['production', ['review@example.com'], true],
+    'explicit exception in prod' => ['prod', ['review@example.com'], true],
+    'empty list'                 => ['production', [], false],
+    'different account'          => ['prod', ['other@example.com'], false],
+    'wildcard'                   => ['Production', ['review@*'], false],
+    'different case'             => ['production', ['Review@example.com'], false],
+]);

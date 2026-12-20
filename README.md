@@ -142,17 +142,27 @@ Don't forget to update the notification afterward to send SMS instead of mails!
 
 ### Superpin for Testing
 
-During development and testing, you can enable a "superpin" that works for all users.
-While the superpin is always valid, the package still dispatches the notification, so you can use either 
-the superpin or the actual code sent to the user for login.
+The superpin is disabled by default. When configured, it works for eligible accounts
+in `local` and `testing` by default. The package still sends a login code and checks
+expiry and rate limits before accepting either code.
 
 ```env
 TOTP_LOGIN_SUPERPIN=123456
 ```
 
-Starting with 7.2.0, the superpin is disabled in `production` and `prod` (case-insensitive), including
-for accounts on the exception list. Leave the pin unset and the list empty on production
-systems. On 7.1 and earlier, an exception can still enable the superpin in production.
+### Upgrading to 7.2.1
+
+Version 7.2.1 restores the account exceptions that 7.2.0 disabled in production.
+Existing entries in `superpin.bypassing_identifiers` take effect again when the pin
+is configured. Review the list before deploying.
+
+In `production` and `prod`, only accounts whose stored identifier exactly matches
+an entry can use the superpin. Matching is case-sensitive and wildcards are ignored.
+Adding production to `superpin.environments` alone never enables it for all accounts.
+
+For app review, use a dedicated account with limited permissions and no real customer
+data. Anyone with the shared pin and a listed identifier can sign in as that account.
+Remove the entry when the review ends.
 
 ### Upgrading to 7.2.0
 
