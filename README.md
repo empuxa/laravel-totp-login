@@ -150,6 +150,15 @@ expiry and rate limits before accepting either code.
 TOTP_LOGIN_SUPERPIN=123456
 ```
 
+In `production` and `prod`, only accounts whose stored identifier exactly matches
+an entry in `superpin.bypassing_identifiers` can use the superpin. Matching is
+case-sensitive and wildcards are ignored. Adding `production` to
+`superpin.environments` alone never enables it for all accounts.
+
+For app review, use a dedicated account with limited permissions and no real customer
+data. Anyone with the shared pin and a listed identifier can sign in as that account.
+Remove the entry when the review ends.
+
 ### Upgrading to 7.2.0
 
 Codes issued before 7.2.0 no longer work. Ask users to request a new code. New codes
